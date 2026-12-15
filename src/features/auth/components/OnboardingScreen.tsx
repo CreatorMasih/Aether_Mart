@@ -97,7 +97,11 @@ export const OnboardingScreen: React.FC = () => {
         {/* Left pane: Slider (Hidden on mobile for compact layout) */}
         <div className="hidden md:flex md:w-1/2 bg-gradient-to-b from-bg-tertiary to-bg-primary p-8 flex-col justify-between border-r border-border-primary">
           <div className="flex items-center gap-1.5">
-            <span className="font-heading font-extrabold text-xl text-brand-emerald">Aether Mart</span>
+            <img
+              src="/Aether_Mart_Logo-preview.png"
+              alt="Aether Mart"
+              className="h-10 w-auto object-contain select-none"
+            />
           </div>
 
           <div className="my-auto py-8">
@@ -163,7 +167,11 @@ export const OnboardingScreen: React.FC = () => {
         {/* Right pane: Role Selection & Start */}
         <div className="flex-1 p-6 md:p-8 flex flex-col justify-between">
           <div className="md:hidden flex items-center gap-1.5 mb-6">
-            <span className="font-heading font-extrabold text-xl text-brand-emerald">Aether Mart</span>
+            <img
+              src="/Aether_Mart_Logo-preview.png"
+              alt="Aether Mart"
+              className="h-10 w-auto object-contain select-none"
+            />
           </div>
 
           <div className="space-y-6 my-auto">

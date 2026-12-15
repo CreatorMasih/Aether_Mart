@@ -84,8 +84,12 @@ export const AuthScreen: React.FC = () => {
       >
         {/* Visual brand logo header */}
         <div className="text-center mb-8">
-          <span className="font-heading font-extrabold text-2xl text-brand-emerald">Aether Mart</span>
-          <p className="text-xs text-text-secondary mt-1 font-semibold uppercase tracking-wider">
+          <img
+            src="/Aether_Mart_Logo-preview.png"
+            alt="Aether Mart"
+            className="h-12 w-auto mx-auto object-contain select-none"
+          />
+          <p className="text-xs text-text-secondary mt-2 font-semibold uppercase tracking-wider">
             Portal: {activeRole}
           </p>
         </div>
