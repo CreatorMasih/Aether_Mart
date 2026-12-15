@@ -65,11 +65,11 @@ export class OtpService {
     });
 
     if (isDevMode) {
-      log.info(`[DevMode/UAT] Verification code generated for ${identifier}: ${rawOtp}`);
+      log.info(`[DEV OTP MODE ACTIVE] No real SMS/Email dispatched for ${identifier}. Use fixed test OTP: ${rawOtp}`);
       return true; // Bypass real SMS/Email provider calls in dev/UAT mode
     }
 
-    log.info(`[Production] Verification code generated for ${identifier} via ${channel}`);
+    log.info(`[Production] Verification code generated for ${identifier} via ${channel} (OTP redacted from logs)`);
 
     // Send OTP in production mode
     if (channel === OtpChannel.EMAIL) {

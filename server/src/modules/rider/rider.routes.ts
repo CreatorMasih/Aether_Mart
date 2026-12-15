@@ -21,7 +21,9 @@ router.get('/assignments', riderController.getAssignments);
 
 // Delivery Actions
 router.post('/deliveries/:orderId/accept', riderController.acceptDelivery);
+router.post('/deliveries/:orderId/arrived-store', riderController.markArrivedAtStore);
 router.post('/deliveries/:orderId/pickup', riderController.confirmPickup);
+router.post('/deliveries/:orderId/arrived-customer', riderController.markArrivedAtCustomer);
 router.post('/deliveries/:orderId/complete', riderController.confirmDelivery);
 
 // Notifications

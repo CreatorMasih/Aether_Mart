@@ -15,6 +15,7 @@ import { queryKeys } from '../../../core/network/queryKeys';
 import { merchantService } from '../services/merchant-service';
 import { socketService } from '../../../core/socket/socket-service';
 import { useToast } from '../../../hooks/useToast';
+import { soundNotificationService } from '../../../core/notifications/sound-notification.service';
 import { formatCurrency } from '../../../utils/formatters';
 import { cn } from '../../../utils/cn';
 
@@ -48,16 +49,11 @@ export const MerchantOrders: React.FC = () => {
 
   const orders = storeOrders ?? [];
 
-  // 2. Real-time Sockets Listeners
+  // 2. Real-time Sockets Listeners (global sound/toast handled in MerchantLayout)
   useEffect(() => {
-    const handleNewOrder = (order: any) => {
+    const handleNewOrder = () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.merchantOrders() });
       queryClient.invalidateQueries({ queryKey: queryKeys.merchantDashboard() });
-      showToast({
-        type: 'info',
-        title: 'New Order Received! 🛒',
-        description: `Order ${order.orderNumber} is pending review.`,
-      });
     };
 
     const handleStatusUpdate = () => {
@@ -72,13 +68,14 @@ export const MerchantOrders: React.FC = () => {
       socketService.off('merchant:new_order', handleNewOrder);
       socketService.off('order:status_update', handleStatusUpdate);
     };
-  }, [queryClient, showToast]);
+  }, [queryClient]);
 
   // 3. Status Transition Mutations
   const updateStatusMutation = useMutation({
     mutationFn: ({ id, status }: { id: string; status: string }) =>
       merchantService.updateOrderStatus(id, status),
     onSuccess: (data) => {
+      soundNotificationService.stopAlert(data.id);
       queryClient.invalidateQueries({ queryKey: queryKeys.merchantOrders() });
       queryClient.invalidateQueries({ queryKey: queryKeys.merchantDashboard() });
       showToast({

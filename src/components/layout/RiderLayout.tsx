@@ -1,16 +1,84 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Outlet, NavLink, useNavigate } from 'react-router-dom';
 import { LayoutDashboard, Navigation, LogOut } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '../../features/auth/store/auth-store';
 import { useToast } from '../../hooks/useToast';
 import { cn } from '../../utils/cn';
 import { LogoutConfirmationModal } from '../ui/LogoutConfirmationModal';
+import { socketService } from '../../core/socket/socket-service';
+import { queryKeys } from '../../core/network/queryKeys';
+import { apiClient } from '../../core/network/api-client';
+import { soundNotificationService } from '../../core/notifications/sound-notification.service';
+import { SoundAlertToggle, ActiveRingingBanner } from '../ui/SoundAlertControls';
 
 export const RiderLayout: React.FC = () => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { showToast } = useToast();
   const { user, clearSession } = useAuthStore();
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+
+  const { data: profileMe } = useQuery({
+    queryKey: ['auth', 'me'],
+    queryFn: async () => {
+      const res = await apiClient.get('/auth/me');
+      return res.data.data;
+    },
+    enabled: user?.role === 'RIDER',
+  });
+
+  const isRiderOnline = profileMe?.profile?.isOnline ?? false;
+
+  // Global Rider real-time job listener (works across dashboard & active routes)
+  useEffect(() => {
+    if (!user || user.role !== 'RIDER') return;
+
+    const handleNewJob = (order: any) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.riderAvailableJobs() });
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+
+      if (!isRiderOnline) return;
+
+      const orderId = order?.id;
+      const orderNum = order?.orderNumber || orderId?.slice?.(0, 8) || 'Order';
+      const storeName = order?.store?.name || order?.storeName || 'Local Store';
+
+      if (orderId) {
+        const triggered = soundNotificationService.startRiderAlert({
+          orderId,
+          orderNumber: orderNum,
+          title: 'New Delivery Job Available!',
+          body: `Order #${orderNum} is ready for pickup at ${storeName}.`,
+          payload: order,
+        });
+
+        if (triggered) {
+          showToast({
+            type: 'info',
+            title: 'New Delivery Job! 🛵',
+            description: `Order #${orderNum} at ${storeName} is ready for pickup.`,
+            duration: 6000,
+          });
+        }
+      }
+    };
+
+    const handleJobClosed = (data: { orderId?: string }) => {
+      if (data?.orderId) {
+        soundNotificationService.stopAlert(data.orderId);
+      }
+      queryClient.invalidateQueries({ queryKey: queryKeys.riderAvailableJobs() });
+    };
+
+    socketService.on('rider:new_job_available', handleNewJob);
+    socketService.on('rider:job_closed', handleJobClosed);
+
+    return () => {
+      socketService.off('rider:new_job_available', handleNewJob);
+      socketService.off('rider:job_closed', handleJobClosed);
+    };
+  }, [user, isRiderOnline, queryClient, showToast]);
 
   const handleLogoutConfirm = () => {
     clearSession();
@@ -54,8 +122,8 @@ export const RiderLayout: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1.5">
+          <SoundAlertToggle role="RIDER" compact />
 
-          
           <button
             onClick={() => setShowLogoutModal(true)}
             className="p-1.5 border border-status-error/20 rounded-lg text-status-error hover:bg-status-error/5 cursor-pointer transition-all"
@@ -68,6 +136,11 @@ export const RiderLayout: React.FC = () => {
 
       {/* Touch action content panel */}
       <main className="flex-1 overflow-y-auto p-4 pb-20">
+        <ActiveRingingBanner
+          role="RIDER"
+          actionLabel="View Job"
+          onAction={() => navigate('/r/dashboard')}
+        />
         <Outlet />
       </main>
 

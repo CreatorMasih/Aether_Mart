@@ -170,7 +170,9 @@ export class CartService {
    */
   public async clearCart(customerId: string): Promise<any> {
     const cart = await cartRepository.findCartByCustomerId(customerId);
-    if (!cart) throw new NotFoundError('Cart');
+    if (!cart) {
+      return { id: null, store: null, items: [], subtotal: 0, totalAmount: 0 };
+    }
 
     await cartRepository.clearCart(cart.id);
     const updated = await cartRepository.findCartByCustomerId(customerId);

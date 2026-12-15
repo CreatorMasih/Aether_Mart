@@ -29,11 +29,16 @@ export const RiderJobActive: React.FC = () => {
   const [signatureDone, setSignatureDone] = useState(false);
   const [photoUploaded, setPhotoUploaded] = useState(false);
 
-  // Local Geolocation coords captured from real device/browser GPS
-  const [coords, setCoords] = useState<{ lat: number; lng: number }>({ lat: 21.1085, lng: 82.0965 });
+  // Local Geolocation coords captured ONLY from real device/browser GPS (no hardcoded fallback)
+  const [coords, setCoords] = useState<{ lat: number; lng: number; accuracy?: number; timestamp: number } | null>(null);
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [gpsWarning, setGpsWarning] = useState<string | null>(null);
   const [localStatusOverride, setLocalStatusOverride] = useState<'ARRIVED_STORE' | 'ARRIVED_CUSTOMER' | null>(null);
   const [checkedItems, setCheckedItems] = useState<string[]>([]);
   const [routeMetrics, setRouteMetrics] = useState<{ distanceKm: number; durationMins: number } | null>(null);
+
+  const MAX_ACCEPTABLE_ACCURACY_METERS = 500;
+  const GPS_STALE_MS = 2 * 60 * 1000; // 2 minutes
 
   // 1. Fetch current rider assignments to find active job
   const { data: assignmentsData, isLoading: assignmentsLoading } = useQuery({
@@ -47,35 +52,68 @@ export const RiderJobActive: React.FC = () => {
     ['ASSIGNED', 'ACCEPTED', 'PICKED_UP'].includes(ass.status)
   );
 
-  // Real device GPS tracking
+  // Real device GPS tracking (handles denial, poor accuracy, and location loss gracefully)
   useEffect(() => {
-    if (navigator.geolocation) {
-      const watchId = navigator.geolocation.watchPosition(
-        (pos) => {
-          setCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        },
-        (err) => {
-          console.warn('Rider GPS location unavailable:', err.message);
-        },
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-      );
-      return () => navigator.geolocation.clearWatch(watchId);
+    if (!navigator.geolocation) {
+      setGpsError('Geolocation is not supported by this browser.');
+      return;
     }
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const { latitude, longitude, accuracy } = pos.coords;
+        if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || (latitude === 0 && longitude === 0)) {
+          setGpsError('Received invalid GPS coordinates from device.');
+          return;
+        }
+        setCoords({
+          lat: latitude,
+          lng: longitude,
+          accuracy: typeof accuracy === 'number' ? Math.round(accuracy) : undefined,
+          timestamp: Date.now(),
+        });
+        setGpsError(null);
+        if (typeof accuracy === 'number' && accuracy > MAX_ACCEPTABLE_ACCURACY_METERS) {
+          setGpsWarning(`Low GPS accuracy (~${Math.round(accuracy)}m). Move to an open area for a better signal.`);
+        } else {
+          setGpsWarning(null);
+        }
+      },
+      (err) => {
+        console.warn('Rider GPS location unavailable:', err.message);
+        if (err.code === err.PERMISSION_DENIED) {
+          setGpsError('GPS permission denied. Enable location access to share live delivery location.');
+        } else if (err.code === err.POSITION_UNAVAILABLE) {
+          setGpsError('GPS signal lost. Waiting for device location...');
+        } else {
+          setGpsError(err.message || 'Unable to acquire device GPS location.');
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
+    );
+    return () => navigator.geolocation.clearWatch(watchId);
   }, []);
 
-  // 2. Real-Time Coordinates streaming via Socket.IO + HTTP heartbeat
+  // 2. Real-Time Coordinates streaming via Socket.IO + HTTP heartbeat (ONLY when valid fresh device GPS exists)
   useEffect(() => {
-    if (!activeJob) return;
+    if (!activeJob || !coords) return;
 
-    // Send initial location update
-    socketService.updateRiderLocation(activeJob.orderId, coords.lat, coords.lng);
-    riderService.sendHeartbeat(coords.lat, coords.lng, true).catch(console.error);
-
-    // Stream updates every 4 seconds
-    const intervalId = setInterval(() => {
+    const emitIfFresh = () => {
+      if (!coords) return;
+      const isStale = Date.now() - coords.timestamp > GPS_STALE_MS;
+      if (isStale) {
+        setGpsWarning('GPS signal is stale. Waiting for a fresh device location update...');
+        return;
+      }
       socketService.updateRiderLocation(activeJob.orderId, coords.lat, coords.lng);
       riderService.sendHeartbeat(coords.lat, coords.lng, true).catch(console.error);
-    }, 4000);
+    };
+
+    // Send initial real GPS update
+    emitIfFresh();
+
+    // Stream updates every 4 seconds while GPS is fresh
+    const intervalId = setInterval(emitIfFresh, 4000);
 
     return () => clearInterval(intervalId);
   }, [activeJob, coords]);
@@ -173,21 +211,35 @@ export const RiderJobActive: React.FC = () => {
     address: order.deliveryAddress?.streetAddress || 'Customer Address',
   };
 
-  const handleAdvanceToStoreArrived = () => {
+  const handleAdvanceToStoreArrived = async () => {
     setLocalStatusOverride('ARRIVED_STORE');
+    if (activeJob?.orderId) {
+      try {
+        await riderService.markArrivedAtStore(activeJob.orderId);
+      } catch (err) {
+        console.warn('Failed to send store arrival notification:', err);
+      }
+    }
     showToast({
       type: 'success',
       title: 'Arrived at Store',
-      description: 'Please inspect checklist and verify pickup OTP.',
+      description: 'Customer notified. Please inspect checklist and verify pickup OTP.',
     });
   };
 
-  const handleAdvanceToCustomerArrived = () => {
+  const handleAdvanceToCustomerArrived = async () => {
     setLocalStatusOverride('ARRIVED_CUSTOMER');
+    if (activeJob?.orderId) {
+      try {
+        await riderService.markArrivedAtCustomer(activeJob.orderId);
+      } catch (err) {
+        console.warn('Failed to send customer arrival notification:', err);
+      }
+    }
     showToast({
       type: 'success',
       title: 'Arrived at Customer',
-      description: 'Please collect customer signature and verify delivery OTP.',
+      description: 'Customer notified! Collect signature and verify delivery OTP.',
     });
   };
 
@@ -270,20 +322,30 @@ export const RiderJobActive: React.FC = () => {
       <div className="space-y-2">
         <div className="flex justify-between items-center px-1">
           <h3 className="text-xs font-bold text-text-primary uppercase flex items-center gap-2">
-            <Navigation className="h-4 w-4 text-brand-emerald animate-pulse" />
+            <Navigation className="h-4 w-4 text-brand-emerald" />
             Live GPS Route
           </h3>
           {routeMetrics && (
             <span className="text-[10px] font-extrabold text-brand-emerald bg-brand-emerald/10 px-2 py-0.5 rounded uppercase">
-              {routeMetrics.distanceKm} km • ~{routeMetrics.durationMins} min ETA
+              Est. {routeMetrics.distanceKm} km • ~{routeMetrics.durationMins} min
             </span>
           )}
         </div>
 
+        {(gpsError || gpsWarning) && (
+          <div className={`p-2.5 rounded-xl border text-[11px] font-semibold flex items-center justify-between gap-2 ${
+            gpsError
+              ? 'border-red-500/30 bg-red-500/10 text-red-700'
+              : 'border-amber-500/30 bg-amber-500/10 text-amber-800'
+          }`}>
+            <span>⚠️ {gpsError || gpsWarning}</span>
+          </div>
+        )}
+
         <RealTrackingMap
           storeLocation={storeLoc}
           customerLocation={customerLoc}
-          riderLocation={coords}
+          riderLocation={coords ? { lat: coords.lat, lng: coords.lng } : null}
           height="320px"
           activeStep={currentStatus === 'PICKED_UP' || currentStatus === 'ARRIVED_CUSTOMER' ? 'TO_CUSTOMER' : 'TO_STORE'}
           onRouteCalculated={(m) => setRouteMetrics(m)}

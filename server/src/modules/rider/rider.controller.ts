@@ -102,6 +102,40 @@ export class RiderController {
     }
   };
 
+  public markArrivedAtStore = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) {
+        sendError(res, 'Authentication required', HttpStatus.UNAUTHORIZED, ErrorCodes.TOKEN_MISSING);
+        return;
+      }
+
+      const orderId = req.params.orderId as string;
+      const result = await riderService.markArrivedAtStore(userId, orderId);
+
+      sendSuccess(res, result, 'Store arrival recorded and customer notified');
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public markArrivedAtCustomer = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) {
+        sendError(res, 'Authentication required', HttpStatus.UNAUTHORIZED, ErrorCodes.TOKEN_MISSING);
+        return;
+      }
+
+      const orderId = req.params.orderId as string;
+      const result = await riderService.markArrivedAtCustomer(userId, orderId);
+
+      sendSuccess(res, result, 'Customer arrival recorded and customer notified');
+    } catch (error) {
+      next(error);
+    }
+  };
+
   public confirmPickup = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const userId = req.user?.userId;

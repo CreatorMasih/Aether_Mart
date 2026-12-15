@@ -73,9 +73,10 @@ import orderRoutes from '../../modules/order/order.routes';
 router.use('/customer/orders', orderRoutes);
 router.use('/orders', orderRoutes);
 
-// ── Payments (Phase 5) ────────────────────────────────────────────────────────
-// import paymentRoutes from '../../modules/payments/payments.routes';
-// router.use('/payments', paymentRoutes);
+// ── Payments (Phase 5 & Production Hardening) ──────────────────────────────────
+import paymentRoutes from '../../modules/payment/payment.routes';
+router.use('/payments', paymentRoutes);
+router.use('/v1/payments', paymentRoutes);
 
 // ── Merchant (Phase 6) ────────────────────────────────────────────────────────
 import merchantRoutes from '../../modules/merchant/merchant.routes';
@@ -96,5 +97,9 @@ router.use('/postal', postalRoutes);
 // ── Location & Serviceability ──────────────────────────────────────────────────
 import locationRoutes from '../../modules/location/location.routes';
 router.use('/location', locationRoutes);
+
+// ── Notifications ──────────────────────────────────────────────────────────────
+import notificationRoutes from './notification.routes';
+router.use('/notifications', notificationRoutes);
 
 export default router;

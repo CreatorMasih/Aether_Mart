@@ -11,6 +11,7 @@ import { createModuleLogger } from '../../utils/logger';
 import { OrderStatus, DeliveryStatus, PaymentStatus, VehicleType } from '@prisma/client';
 
 import notificationService from '../../common/services/notification.service';
+import { getOptionalIO } from '../../socket/socket.gateway';
 
 const log = createModuleLogger('RiderService');
 
@@ -69,6 +70,21 @@ export class RiderService {
     let rider = await riderRepository.findRiderByUserId(userId);
     if (!rider) throw new NotFoundError('Rider Profile');
 
+    const hasValidCoords =
+      typeof params.latitude === 'number' &&
+      typeof params.longitude === 'number' &&
+      Number.isFinite(params.latitude) &&
+      Number.isFinite(params.longitude) &&
+      params.latitude >= -90 &&
+      params.latitude <= 90 &&
+      params.longitude >= -180 &&
+      params.longitude <= 180 &&
+      !(params.latitude === 0 && params.longitude === 0);
+
+    if (params.isOnline && !hasValidCoords) {
+      throw new BadRequestError('Valid live GPS coordinates are required to go online.');
+    }
+
     // Auto-approve rider profile if not approved yet to allow instant duty activation
     if (!rider.isApproved) {
       rider = await riderRepository.prisma.rider.update({
@@ -79,26 +95,45 @@ export class RiderService {
 
     log.info(`[Rider Heartbeat] riderId=${rider.id}, isOnline=${params.isOnline}, lat=${params.latitude}, lng=${params.longitude}`);
 
+    // When going offline without valid coordinates, preserve previous stored coordinates
+    const latToStore = hasValidCoords ? params.latitude : (rider.currentLatitude ?? 0);
+    const lngToStore = hasValidCoords ? params.longitude : (rider.currentLongitude ?? 0);
+
+    const wasOffline = !rider.isOnline;
     const updatedRider = await riderRepository.updateRiderStatus(
       rider.id,
       params.isOnline,
-      params.latitude,
-      params.longitude
+      latToStore,
+      lngToStore
     );
 
-    // 1. Log generic rider movement history
-    await riderRepository.logRiderLocationHistory(rider.id, params.latitude, params.longitude);
+    // 1. Log generic rider movement history only when valid GPS coordinates are present
+    if (hasValidCoords) {
+      await riderRepository.logRiderLocationHistory(rider.id, params.latitude, params.longitude);
 
-    // 2. If active delivery exists (ACCEPTED / PICKED_UP), record path segment in DeliveryTracking
-    const activeAssignments = await riderRepository.prisma.deliveryAssignment.findMany({
-      where: {
-        riderId: rider.id,
-        status: { in: [DeliveryStatus.ACCEPTED, DeliveryStatus.PICKED_UP] },
-      },
-    });
+      // 2. If active delivery exists (ACCEPTED / PICKED_UP), record path segment in DeliveryTracking
+      const activeAssignments = await riderRepository.prisma.deliveryAssignment.findMany({
+        where: {
+          riderId: rider.id,
+          status: { in: [DeliveryStatus.ACCEPTED, DeliveryStatus.PICKED_UP] },
+        },
+      });
 
-    for (const assignment of activeAssignments) {
-      await riderRepository.logDeliveryTracking(assignment.id, params.latitude, params.longitude);
+      for (const assignment of activeAssignments) {
+        await riderRepository.logDeliveryTracking(assignment.id, params.latitude, params.longitude);
+      }
+    }
+
+    // 3. If rider just came ONLINE, immediately push any available READY_FOR_PICKUP jobs to their socket
+    if (wasOffline && params.isOnline && hasValidCoords) {
+      try {
+        const availableJobs = await this.findAvailableDeliveries(userId, latToStore, lngToStore);
+        if (availableJobs.length > 0) {
+          getOptionalIO()?.to(`rider:${rider.id}`).emit('rider:new_job_available', availableJobs[0]);
+        }
+      } catch (notifyErr) {
+        log.warn('Failed to push available jobs on rider online transition', { error: notifyErr });
+      }
     }
 
     return updatedRider;
@@ -123,8 +158,16 @@ export class RiderService {
 
     const orders = await riderRepository.findAvailableDeliveries();
 
-    const validRiderLat = (riderLat !== undefined && !isNaN(riderLat)) ? riderLat : (rider.currentLatitude ?? 21.1085);
-    const validRiderLng = (riderLng !== undefined && !isNaN(riderLng)) ? riderLng : (rider.currentLongitude ?? 82.0965);
+    const hasLiveRiderCoords =
+      (riderLat !== undefined && riderLng !== undefined && Number.isFinite(riderLat) && Number.isFinite(riderLng) && !(riderLat === 0 && riderLng === 0)) ||
+      (rider.currentLatitude !== null && rider.currentLongitude !== null && !(rider.currentLatitude === 0 && rider.currentLongitude === 0));
+
+    const validRiderLat = (riderLat !== undefined && !isNaN(riderLat) && !(riderLat === 0 && riderLng === 0))
+      ? riderLat
+      : rider.currentLatitude;
+    const validRiderLng = (riderLng !== undefined && !isNaN(riderLng) && !(riderLat === 0 && riderLng === 0))
+      ? riderLng
+      : rider.currentLongitude;
 
     const mapped = orders.map((order: any) => {
       const storeLat = order.store?.latitude ?? 21.1085;
@@ -132,10 +175,13 @@ export class RiderService {
       const custLat = order.deliveryAddress?.latitude ?? 21.1085;
       const custLng = order.deliveryAddress?.longitude ?? 82.0965;
 
-      const distRiderToStore = haversineDistance(
-        { latitude: validRiderLat, longitude: validRiderLng },
-        { latitude: storeLat, longitude: storeLng }
-      );
+      const distRiderToStore =
+        hasLiveRiderCoords && validRiderLat !== null && validRiderLng !== null
+          ? haversineDistance(
+              { latitude: validRiderLat, longitude: validRiderLng },
+              { latitude: storeLat, longitude: storeLng }
+            )
+          : null;
 
       const distStoreToCustomer = haversineDistance(
         { latitude: storeLat, longitude: storeLng },
@@ -171,16 +217,16 @@ export class RiderService {
           longitude: custLng,
           streetAddress: 'Customer Location',
         },
-        distanceToStoreKm: isNaN(distRiderToStore) ? 0.5 : parseFloat(distRiderToStore.toFixed(2)),
+        distanceToStoreKm: distRiderToStore !== null && !isNaN(distRiderToStore) ? parseFloat(distRiderToStore.toFixed(2)) : null,
         distanceStoreToCustomerKm: isNaN(distStoreToCustomer) ? 1.5 : parseFloat(distStoreToCustomer.toFixed(2)),
       };
     });
 
     log.info(
-      `[Rider Deliveries] riderId=${rider.id}, riderRole=RIDER, minPayout=₹${configuredMinPayout}, riderLat=${validRiderLat}, riderLng=${validRiderLng}, count=${mapped.length}`
+      `[Rider Deliveries] riderId=${rider.id}, riderRole=RIDER, minPayout=₹${configuredMinPayout}, riderLat=${validRiderLat ?? 'UNAVAILABLE'}, riderLng=${validRiderLng ?? 'UNAVAILABLE'}, count=${mapped.length}`
     );
 
-    return mapped.sort((a: any, b: any) => a.distanceToStoreKm - b.distanceToStoreKm);
+    return mapped.sort((a: any, b: any) => (a.distanceToStoreKm ?? 9999) - (b.distanceToStoreKm ?? 9999));
   }
 
   /**
@@ -271,10 +317,81 @@ export class RiderService {
 
     log.info(`[Rider Accept] riderId=${rider.id}, assignmentId=${updated.assignment.id}, orderId=${orderId}`);
 
-    // Emit confirmation event
-    orderEventEmitter.emitEvent(OrderEvent.CONFIRMED, { order: updated.order });
+    // Emit rider assigned event so merchant & customer get real-time notification
+    orderEventEmitter.emitEvent(OrderEvent.RIDER_ASSIGNED, {
+      order: updated.order,
+      extra: {
+        riderId: rider.id,
+        riderName: rider.fullName,
+        assignmentId: updated.assignment.id,
+      },
+    });
 
     return updated.assignment;
+  }
+
+  /**
+   * Records that the rider has arrived at the store for pickup and notifies customer & store.
+   */
+  public async markArrivedAtStore(userId: string, orderId: string): Promise<any> {
+    const rider = await riderRepository.findRiderByUserId(userId);
+    if (!rider) throw new NotFoundError('Rider Profile');
+
+    const assignment = await riderRepository.findActiveAssignment(rider.id, orderId);
+    if (!assignment) throw new NotFoundError('Delivery Assignment');
+
+    if (assignment.status !== DeliveryStatus.ACCEPTED) {
+      throw new BadRequestError('Can only mark store arrival after accepting the delivery.');
+    }
+
+    const order = await riderRepository.prisma.order.findUnique({
+      where: { id: orderId },
+      include: { store: true, deliveryAddress: true },
+    });
+    if (!order) throw new NotFoundError('Order');
+
+    orderEventEmitter.emitEvent(OrderEvent.RIDER_ARRIVED_STORE, {
+      order,
+      extra: {
+        riderId: rider.id,
+        riderName: rider.fullName,
+        assignmentId: assignment.id,
+      },
+    });
+
+    return { orderId, milestone: 'RIDER_ARRIVED_STORE', assignmentId: assignment.id };
+  }
+
+  /**
+   * Records that the rider has arrived at the customer's doorstep and notifies customer.
+   */
+  public async markArrivedAtCustomer(userId: string, orderId: string): Promise<any> {
+    const rider = await riderRepository.findRiderByUserId(userId);
+    if (!rider) throw new NotFoundError('Rider Profile');
+
+    const assignment = await riderRepository.findActiveAssignment(rider.id, orderId);
+    if (!assignment) throw new NotFoundError('Delivery Assignment');
+
+    if (assignment.status !== DeliveryStatus.PICKED_UP) {
+      throw new BadRequestError('Can only mark customer arrival after picking up the order.');
+    }
+
+    const order = await riderRepository.prisma.order.findUnique({
+      where: { id: orderId },
+      include: { store: true, deliveryAddress: true },
+    });
+    if (!order) throw new NotFoundError('Order');
+
+    orderEventEmitter.emitEvent(OrderEvent.RIDER_ARRIVED_CUSTOMER, {
+      order,
+      extra: {
+        riderId: rider.id,
+        riderName: rider.fullName,
+        assignmentId: assignment.id,
+      },
+    });
+
+    return { orderId, milestone: 'RIDER_ARRIVED_CUSTOMER', assignmentId: assignment.id };
   }
 
   /**
@@ -309,13 +426,21 @@ export class RiderService {
       const order = await tx.order.update({
         where: { id: orderId },
         data: { status: OrderStatus.OUT_FOR_DELIVERY },
+        include: { store: true, deliveryAddress: true },
       });
 
       return { assignment: updatedAss, order };
     }, { maxWait: 15000, timeout: 15000 });
 
     // Emit event
-    orderEventEmitter.emitEvent(OrderEvent.OUT_FOR_DELIVERY, { order: result.order });
+    orderEventEmitter.emitEvent(OrderEvent.OUT_FOR_DELIVERY, {
+      order: result.order,
+      extra: {
+        riderId: rider.id,
+        riderName: rider.fullName,
+        assignmentId: result.assignment.id,
+      },
+    });
 
     return result.assignment;
   }
@@ -408,7 +533,14 @@ export class RiderService {
     }, { maxWait: 15000, timeout: 15000 });
 
     // Emit delivered event
-    orderEventEmitter.emitEvent(OrderEvent.DELIVERED, { order: result.order });
+    orderEventEmitter.emitEvent(OrderEvent.DELIVERED, {
+      order: result.order,
+      extra: {
+        riderId: rider.id,
+        riderName: rider.fullName,
+        assignmentId: result.assignment.id,
+      },
+    });
 
     // Create persisted notification for Rider
     await notificationService.createNotification({

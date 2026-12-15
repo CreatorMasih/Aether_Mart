@@ -34,6 +34,9 @@ export function createApp(): Application {
           process.env.FRONTEND_URL || 'http://localhost:5173',
           'http://localhost:5173',
           'http://localhost:3000',
+          'https://localhost',
+          'http://localhost',
+          'capacitor://localhost',
           'https://aether-mart-six.vercel.app',
         ];
 
@@ -66,7 +69,14 @@ export function createApp(): Application {
 
   // ── Body Parsing ───────────────────────────────────────────────────────────
 
-  app.use(express.json({ limit: '10mb' }));
+  app.use(
+    express.json({
+      limit: '10mb',
+      verify: (req: any, _res, buf) => {
+        req.rawBody = buf;
+      },
+    })
+  );
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
   app.use(cookieParser());
 
@@ -121,8 +131,9 @@ export function createApp(): Application {
 
   logger.info('📖 Swagger UI available at /api/docs');
 
-  // ── API Routes ─────────────────────────────────────────────────────────────
+  // ── API Routes (Support both /api and /api/v1 prefixes) ───────────────────
 
+  app.use('/api/v1', indexRouter);
   app.use('/api', indexRouter);
 
   // ── 404 Handler ───────────────────────────────────────────────────────────

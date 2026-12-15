@@ -6,6 +6,7 @@ import { useCustomerAddresses } from '../../features/customer-checkout/hooks/use
 import { useToast } from '../../hooks/useToast';
 import { useAuthStore } from '../../features/auth/store/auth-store';
 import { checkLocationServiceability } from '../../core/config/serviceability';
+import { AddressPinMap } from './AddressPinMap';
 import type { Address } from '../../types';
 
 interface AddAddressModalProps {
@@ -37,6 +38,7 @@ export const AddAddressModal: React.FC<AddAddressModalProps> = ({
   const [receiverPhone, setReceiverPhone] = useState('');
   const [latitude, setLatitude] = useState(21.1085);
   const [longitude, setLongitude] = useState(82.0965);
+  const [coordSource, setCoordSource] = useState<'DEFAULT' | 'GPS' | 'PIN'>('DEFAULT');
 
   const [isGeocoding, setIsGeocoding] = useState(false);
   const [isPincodeLoading, setIsPincodeLoading] = useState(false);
@@ -58,6 +60,7 @@ export const AddAddressModal: React.FC<AddAddressModalProps> = ({
       setReceiverPhone(editingAddress.receiverPhone || user?.phone || '');
       setLatitude(editingAddress.latitude || 21.1085);
       setLongitude(editingAddress.longitude || 82.0965);
+      setCoordSource(editingAddress.latitude && editingAddress.longitude ? 'PIN' : 'DEFAULT');
     } else {
       setLabel('Home');
       setStreetAddress('');
@@ -71,6 +74,7 @@ export const AddAddressModal: React.FC<AddAddressModalProps> = ({
       setReceiverPhone(user?.phone || '');
       setLatitude(21.1085);
       setLongitude(82.0965);
+      setCoordSource('DEFAULT');
     }
     setErrors({});
     setServiceabilityWarning(null);
@@ -127,6 +131,7 @@ export const AddAddressModal: React.FC<AddAddressModalProps> = ({
 
         setLatitude(lat);
         setLongitude(lng);
+        setCoordSource('GPS');
 
         const geoResult = await addressService.reverseGeocode(lat, lng);
         setIsGeocoding(false);
@@ -164,11 +169,40 @@ export const AddAddressModal: React.FC<AddAddressModalProps> = ({
         showToast({
           type: 'error',
           title: 'GPS Permission Denied',
-          description: error.message || 'Could not fetch current GPS location.',
+          description: `${error.message || 'Could not fetch current GPS location.'} You can still drag the map pin or enter your address manually.`,
         });
       },
       { timeout: 10000, enableHighAccuracy: true }
     );
+  };
+
+  // Handle interactive map pin drag / click
+  const handleMapPinChange = async (lat: number, lng: number) => {
+    setLatitude(lat);
+    setLongitude(lng);
+    setCoordSource('PIN');
+
+    const serviceCheck = checkLocationServiceability({ latitude: lat, longitude: lng });
+    if (!serviceCheck.isServiceable) {
+      setServiceabilityWarning("Aether Mart isn't available at this pinned location yet. Currently serving Mahasamund, CG.");
+    } else {
+      setServiceabilityWarning(null);
+    }
+
+    try {
+      setIsGeocoding(true);
+      const geoResult = await addressService.reverseGeocode(lat, lng);
+      if (geoResult) {
+        if (geoResult.streetAddress) setStreetAddress(geoResult.streetAddress);
+        if (geoResult.postalCode && /^\d{6}$/.test(geoResult.postalCode)) setPostalCode(geoResult.postalCode);
+        if (geoResult.city) setCity(geoResult.city);
+        if (geoResult.state) setState(geoResult.state);
+      }
+    } catch {
+      // Keep manual fields editable even if reverse geocode fails
+    } finally {
+      setIsGeocoding(false);
+    }
   };
 
   // Form validation
@@ -305,8 +339,28 @@ export const AddAddressModal: React.FC<AddAddressModalProps> = ({
                 </div>
               </div>
 
-              {/* GPS Button */}
-              <div>
+              {/* Interactive Geographic Map Pin Picker + GPS Button */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-bold text-text-secondary">
+                    Pin Exact Delivery Location
+                  </label>
+                  <span className="text-[10px] font-semibold text-text-tertiary">
+                    {coordSource === 'GPS'
+                      ? `GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`
+                      : coordSource === 'PIN'
+                      ? `Pinned: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`
+                      : 'Drag pin or tap map'}
+                  </span>
+                </div>
+
+                <AddressPinMap
+                  latitude={latitude}
+                  longitude={longitude}
+                  onPinChange={handleMapPinChange}
+                  height="210px"
+                />
+
                 <button
                   type="button"
                   onClick={handleUseCurrentLocation}
@@ -318,7 +372,7 @@ export const AddAddressModal: React.FC<AddAddressModalProps> = ({
                   ) : (
                     <Navigation className="h-4 w-4" />
                   )}
-                  {isGeocoding ? 'Detecting Location...' : 'Use Current Location'}
+                  {isGeocoding ? 'Detecting Location...' : 'Use Current GPS Location'}
                 </button>
               </div>
 

@@ -17,6 +17,7 @@ import { apiClient } from '../../../core/network/api-client';
 import { queryKeys } from '../../../core/network/queryKeys';
 import { merchantService } from '../services/merchant-service';
 import { useToast } from '../../../hooks/useToast';
+import { mapConfig } from '../../../core/config/map.config';
 import { cn } from '../../../utils/cn';
 
 const BUSINESS_TYPES = [
@@ -61,10 +62,10 @@ export const StoreProfileEditor: React.FC = () => {
   const [logoUrl, setLogoUrl] = useState('');
   const [bannerUrl, setBannerUrl] = useState('');
 
-  // Form states — Section 2: Location & Map
+  // Form states — Section 2: Location & Map (Default viewport centered on Mahasamund service area)
   const [address, setAddress] = useState('');
-  const [latitude, setLatitude] = useState<number>(12.9716);
-  const [longitude, setLongitude] = useState<number>(77.5946);
+  const [latitude, setLatitude] = useState<number>(21.1085);
+  const [longitude, setLongitude] = useState<number>(82.0965);
   const [isGeocoding, setIsGeocoding] = useState(false);
   const [isGPSDetecting, setIsGPSDetecting] = useState(false);
 
@@ -191,9 +192,10 @@ export const StoreProfileEditor: React.FC = () => {
         zoomControl: true,
       });
 
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-        maxZoom: 19,
+      L.tileLayer(mapConfig.merchantStreet.url, {
+        attribution: mapConfig.merchantStreet.attribution,
+        maxZoom: mapConfig.merchantStreet.maxZoom,
+        ...(mapConfig.merchantStreet.subdomains ? { subdomains: mapConfig.merchantStreet.subdomains } : {}),
       }).addTo(map);
 
       // Custom Pure SVG Draggable Store Pin Icon

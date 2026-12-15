@@ -25,14 +25,27 @@ class LocationService {
     log.info(`Reverse geocoding coordinates: ${latitude}, ${longitude}`);
 
     try {
-      // 1. Call OpenStreetMap Nominatim reverse geocode with timeout
-      const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&addressdetails=1`;
+      // 1. Reverse geocode: uses free OSM Nominatim in dev; supports custom production geocoder via env
+      const isProdGeocoder =
+        process.env.NODE_ENV === 'production' &&
+        Boolean(process.env.GEOCODING_API_URL?.trim());
+      const baseGeocoderUrl = isProdGeocoder
+        ? process.env.GEOCODING_API_URL!.trim().replace(/\/+$/, '')
+        : 'https://nominatim.openstreetmap.org/reverse';
+      const userAgent =
+        process.env.GEOCODING_USER_AGENT?.trim() || 'AetherMart/1.0 (support@aethermart.com)';
+      const apiKeyParam =
+        isProdGeocoder && process.env.GEOCODING_API_KEY?.trim()
+          ? `&api_key=${encodeURIComponent(process.env.GEOCODING_API_KEY.trim())}`
+          : '';
+
+      const url = `${baseGeocoderUrl}?format=json&lat=${latitude}&lon=${longitude}&addressdetails=1${apiKeyParam}`;
       
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 4000);
 
       const response = await fetch(url, {
-        headers: { 'User-Agent': 'AetherMart/1.0 (support@aethermart.com)' },
+        headers: { 'User-Agent': userAgent },
         signal: controller.signal,
       }).finally(() => clearTimeout(timeoutId));
 

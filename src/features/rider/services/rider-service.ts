@@ -133,6 +133,30 @@ export class RiderService extends BaseRepository {
   }
 
   /**
+   * Notifies backend that rider has reached the pickup store.
+   */
+  public async markArrivedAtStore(orderId: string): Promise<any> {
+    return this.executeRequest(async () => {
+      const response = await this.client.post<ApiEnvelope<any>>(
+        `/rider/deliveries/${orderId}/arrived-store`
+      );
+      return response.data.data;
+    });
+  }
+
+  /**
+   * Notifies backend that rider has reached the customer's address.
+   */
+  public async markArrivedAtCustomer(orderId: string): Promise<any> {
+    return this.executeRequest(async () => {
+      const response = await this.client.post<ApiEnvelope<any>>(
+        `/rider/deliveries/${orderId}/arrived-customer`
+      );
+      return response.data.data;
+    });
+  }
+
+  /**
    * Confirms delivery completion to customer using delivery OTP.
    */
   public async confirmDelivery(orderId: string, deliveryOtp: string): Promise<DeliveryAssignmentData> {

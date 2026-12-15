@@ -1,16 +1,76 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Outlet, NavLink, useNavigate } from 'react-router-dom';
 import { LayoutDashboard, ShoppingBag, Layers, Package, Store, LogOut } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '../../features/auth/store/auth-store';
 import { useToast } from '../../hooks/useToast';
 import { cn } from '../../utils/cn';
 import { LogoutConfirmationModal } from '../ui/LogoutConfirmationModal';
+import { socketService } from '../../core/socket/socket-service';
+import { queryKeys } from '../../core/network/queryKeys';
+import { soundNotificationService } from '../../core/notifications/sound-notification.service';
+import { SoundAlertToggle, ActiveRingingBanner } from '../ui/SoundAlertControls';
 
 export const MerchantLayout: React.FC = () => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { showToast } = useToast();
   const { user, clearSession } = useAuthStore();
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+
+  // Global Shopkeeper loud new-order listener (works across Dashboard, Catalog, Inventory, Orders, Profile)
+  useEffect(() => {
+    if (!user || user.role !== 'SHOPKEEPER') return;
+
+    const handleNewOrder = (order: any) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.merchantOrders() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.merchantDashboard() });
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+
+      const orderId = order?.id;
+      const orderNum = order?.orderNumber || orderId?.slice?.(0, 8) || 'Order';
+      const total = order?.totalAmount ? `₹${order.totalAmount}` : '';
+
+      if (orderId) {
+        const triggered = soundNotificationService.startMerchantAlert({
+          orderId,
+          orderNumber: orderNum,
+          title: `New Order Received #${orderNum}!`,
+          body: total
+            ? `Customer placed an order worth ${total}. Review and accept now.`
+            : 'A new customer order requires your confirmation.',
+          payload: order,
+        });
+
+        if (triggered) {
+          showToast({
+            type: 'info',
+            title: `New Order Received! #${orderNum}`,
+            description: total ? `Order worth ${total} is pending review.` : 'Order is pending review.',
+            duration: 7000,
+          });
+        }
+      }
+    };
+
+    const handleStatusUpdate = (data: any) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.merchantOrders() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.merchantDashboard() });
+
+      // Stop ringing once order is no longer pending PLACED
+      if (data?.orderId && data?.status && data.status !== 'PLACED') {
+        soundNotificationService.stopAlert(data.orderId);
+      }
+    };
+
+    socketService.on('merchant:new_order', handleNewOrder);
+    socketService.on('order:status_update', handleStatusUpdate);
+
+    return () => {
+      socketService.off('merchant:new_order', handleNewOrder);
+      socketService.off('order:status_update', handleStatusUpdate);
+    };
+  }, [user, queryClient, showToast]);
 
   const handleLogoutConfirm = () => {
     clearSession();
@@ -76,7 +136,7 @@ export const MerchantLayout: React.FC = () => {
         </div>
 
         <div className="pt-6 border-t border-border-primary/60 mt-4 md:mt-auto space-y-4">
-
+          <SoundAlertToggle role="MERCHANT" />
 
           <button
             onClick={() => setShowLogoutModal(true)}
@@ -90,6 +150,11 @@ export const MerchantLayout: React.FC = () => {
 
       {/* Primary Dashboard Area */}
       <main className="flex-1 p-6 md:p-8 overflow-y-auto">
+        <ActiveRingingBanner
+          role="MERCHANT"
+          actionLabel="Open Orders"
+          onAction={() => navigate('/m/orders')}
+        />
         <Outlet />
       </main>
 

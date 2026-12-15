@@ -161,6 +161,43 @@ class Msg91Provider implements ISmsProvider {
   }
 
   async sendOtp(to: string, otp: string): Promise<SmsResult> {
+    if (!this.apiKey) {
+      const msg = 'MSG91_API_KEY environment variable is missing.';
+      log.warn(msg);
+      return { success: false, provider: 'msg91', error: msg };
+    }
+    if (this.templateId) {
+      try {
+        const mobile = to.replace(/^\+/, '');
+        const response = await fetch(
+          `https://control.msg91.com/api/v5/otp?template_id=${encodeURIComponent(this.templateId)}&mobile=${encodeURIComponent(mobile)}&otp=${encodeURIComponent(otp)}`,
+          {
+            method: 'POST',
+            headers: {
+              'authkey': this.apiKey,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ otp }),
+          }
+        );
+        const data: any = await response.json();
+        log.info(`[MSG91 OTP Sent] Status: ${data?.type || 'unknown'}`);
+        const isOk = data?.type === 'success' || response.ok;
+        return {
+          success: isOk,
+          provider: 'msg91',
+          response: data,
+          error: isOk ? undefined : (data?.message || 'MSG91 API rejected OTP request'),
+        };
+      } catch (error: any) {
+        log.error('MSG91 OTP send failed', { error: error.message || error });
+        return {
+          success: false,
+          provider: 'msg91',
+          error: error.message || 'MSG91 API network request failed',
+        };
+      }
+    }
     return this.sendSms({
       to,
       message: `${otp} is your Aether Mart verification code. Valid for 5 minutes.`,
@@ -212,29 +249,67 @@ class DisabledProvider implements ISmsProvider {
 
 class SmsService implements ISmsProvider {
   private provider: ISmsProvider;
+  private providerName: string;
 
   constructor() {
-    const providerName = (process.env.SMS_PROVIDER || 'disabled').toLowerCase();
-    
-    if (providerName === 'twilio' && process.env.TWILIO_ACCOUNT_SID) {
+    this.providerName = (process.env.SMS_PROVIDER || 'disabled').toLowerCase();
+
+    if (this.providerName === 'twilio' && process.env.TWILIO_ACCOUNT_SID) {
       this.provider = new TwilioProvider();
-    } else if (providerName === 'msg91' && process.env.MSG91_API_KEY) {
+    } else if (this.providerName === 'msg91' && process.env.MSG91_API_KEY) {
       this.provider = new Msg91Provider();
     } else {
       if (process.env.NODE_ENV === 'production' && process.env.SMS_OTP_ENABLED === 'true') {
-        log.warn('SMS_OTP_ENABLED is true in production but valid SMS_PROVIDER credentials (TWILIO / MSG91) are missing in Render. Operating in unconfigured mode.');
+        log.warn('SMS_OTP_ENABLED is true in production but valid SMS_PROVIDER credentials (TWILIO / MSG91) are missing. Operating in unconfigured mode.');
       } else {
-        log.info('SMS OTP provider is set to disabled (mock mode).');
+        log.info('[SMS Safeguard] SMS OTP provider is disabled (development/mock mode — no external SMS API calls will be made).');
       }
       this.provider = new DisabledProvider();
     }
   }
 
+  /**
+   * Hard safeguard: never allow external paid SMS providers (MSG91, Twilio, etc.)
+   * to be called unless ALL THREE are explicitly enabled:
+   * 1. NODE_ENV === 'production' (blocks accidental local dev triggers)
+   * 2. OTP_MODE === 'production'
+   * 3. SMS_OTP_ENABLED === 'true'
+   */
+  private isLiveSmsAllowed(): boolean {
+    return (
+      process.env.NODE_ENV === 'production' &&
+      getOtpMode() === 'production' &&
+      process.env.SMS_OTP_ENABLED === 'true'
+    );
+  }
+
   async sendSms(options: SmsSendOptions): Promise<SmsResult> {
+    if (getOtpMode() === 'dev') {
+      log.info(`[DEV OTP MODE - SMS BLOCKED] Suppressed external SMS call to ${options.to} (provider=${this.providerName}). No charges incurred.`);
+      return { success: true, provider: 'dev-safeguard' };
+    }
+
+    if (!this.isLiveSmsAllowed()) {
+      const errMsg = 'SMS provider is not configured or disabled: SMS_OTP_ENABLED must be explicitly set to "true" with valid SMS_PROVIDER credentials in production mode.';
+      log.warn(`[SMS Safeguard] ${errMsg}`);
+      return { success: false, provider: 'disabled', error: errMsg };
+    }
+
     return this.provider.sendSms(options);
   }
 
   async sendOtp(to: string, otp: string): Promise<SmsResult> {
+    if (getOtpMode() === 'dev') {
+      log.info(`[DEV OTP MODE - SMS BLOCKED] Suppressed external OTP SMS to ${to} (provider=${this.providerName}). No charges incurred.`);
+      return { success: true, provider: 'dev-safeguard' };
+    }
+
+    if (!this.isLiveSmsAllowed()) {
+      const errMsg = 'SMS OTP provider is not configured or disabled: SMS_OTP_ENABLED must be explicitly set to "true" with valid SMS_PROVIDER credentials in production mode.';
+      log.warn(`[SMS Safeguard] ${errMsg}`);
+      return { success: false, provider: 'disabled', error: errMsg };
+    }
+
     return this.provider.sendOtp(to, otp);
   }
 }

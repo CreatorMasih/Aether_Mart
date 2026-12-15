@@ -1,6 +1,10 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Bell, X, CheckCheck, Trash2, Settings, ShieldAlert, Package, ShoppingBag, Truck, DollarSign } from 'lucide-react';
+import { Bell, X, CheckCheck, Settings, ShieldAlert, Package, ShoppingBag, Truck, DollarSign } from 'lucide-react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '../../core/network/api-client';
+import { useAuthStore } from '../../features/auth/store/auth-store';
+import { SoundAlertToggle } from './SoundAlertControls';
 import { cn } from '../../utils/cn';
 
 export interface AppNotificationItem {
@@ -17,43 +21,20 @@ interface NotificationDrawerProps {
   onClose: () => void;
 }
 
-const INITIAL_NOTIFICATIONS: AppNotificationItem[] = [
-  {
-    id: 'n-1',
-    title: 'New Order Received! 🛒',
-    message: 'Order #ORD-2026-9021 (₹499) placed by Customer Rahul S.',
-    type: 'ORDER',
-    createdAt: '2 mins ago',
-    isRead: false,
-  },
-  {
-    id: 'n-2',
-    title: 'Low Stock Alert ⚠️',
-    message: 'Fresh Strawberries 250g Box has reached threshold (3 units left).',
-    type: 'STOCK',
-    createdAt: '15 mins ago',
-    isRead: false,
-  },
-  {
-    id: 'n-3',
-    title: 'Rider Assigned 🚴',
-    message: 'Rider Vikram K. assigned for Order #ORD-2026-8812.',
-    type: 'DELIVERY',
-    createdAt: '1 hour ago',
-    isRead: true,
-  },
-  {
-    id: 'n-4',
-    title: 'Payment Credited 💳',
-    message: 'Weekly payout of ₹12,450 successfully transferred to HDFC Bank.',
-    type: 'PAYMENT',
-    createdAt: 'Yesterday',
-    isRead: true,
-  },
-];
+function mapNotificationType(rawType?: string): AppNotificationItem['type'] {
+  const upper = (rawType || '').toUpperCase();
+  if (upper.includes('RIDER') || upper.includes('DELIVERY') || upper.includes('ARRIVED') || upper.includes('PICKUP')) {
+    return 'DELIVERY';
+  }
+  if (upper.includes('PAYMENT') || upper.includes('PAYOUT')) return 'PAYMENT';
+  if (upper.includes('STOCK')) return 'STOCK';
+  if (upper.includes('ORDER')) return 'ORDER';
+  return 'SYSTEM';
+}
 
 export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, onClose }) => {
-  const [notifications, setNotifications] = useState<AppNotificationItem[]>(INITIAL_NOTIFICATIONS);
+  const queryClient = useQueryClient();
+  const isAuthenticated = useAuthStore((s) => !!s.accessToken);
   const [activeTab, setActiveTab] = useState<'ALL' | 'UNREAD' | 'PREFS'>('ALL');
 
   // Preferences states
@@ -61,14 +42,50 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
   const [enableEmail, setEnableEmail] = useState(true);
   const [enableWhatsapp, setEnableWhatsapp] = useState(true);
 
+  const { data: rawNotifications = [] } = useQuery({
+    queryKey: ['notifications'],
+    queryFn: async () => {
+      const res = await apiClient.get<{ data: any[] }>('/notifications');
+      return res.data.data ?? [];
+    },
+    enabled: isOpen && isAuthenticated,
+    retry: false,
+  });
+
+  const notifications: AppNotificationItem[] = rawNotifications.map((n: any) => ({
+    id: n.id,
+    title: n.title || 'Update',
+    message: n.body || '',
+    type: mapNotificationType(n.type),
+    createdAt: n.createdAt
+      ? new Date(n.createdAt).toLocaleString('en-IN', {
+          hour: '2-digit',
+          minute: '2-digit',
+          day: '2-digit',
+          month: 'short',
+        })
+      : '',
+    isRead: !!n.isRead,
+  }));
+
+  const markAllReadMutation = useMutation({
+    mutationFn: () => apiClient.put('/notifications/read-all'),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    },
+  });
+
+  const markSingleReadMutation = useMutation({
+    mutationFn: (id: string) => apiClient.put(`/notifications/${id}/read`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    },
+  });
+
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
   const handleMarkAllRead = () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-  };
-
-  const handleDelete = (id: string) => {
-    setNotifications((prev) => prev.filter((n) => n.id !== id));
+    markAllReadMutation.mutate();
   };
 
   const getIcon = (type: AppNotificationItem['type']) => {
@@ -170,7 +187,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
               )}
             >
               <Settings className="w-3.5 h-3.5" />
-              <span>Channels</span>
+              <span>Sound & Channels</span>
             </button>
           </div>
 
@@ -179,8 +196,10 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
             {activeTab === 'PREFS' ? (
               <div className="space-y-4 bg-surface-subtle p-4 rounded-2xl border border-border">
                 <h3 className="text-xs font-bold text-text-primary uppercase tracking-wider">
-                  Notification Channel Setup
+                  Sound & Alert Settings
                 </h3>
+
+                <SoundAlertToggle role="CUSTOMER" />
 
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
@@ -232,8 +251,11 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
               filteredNotifications.map((item) => (
                 <div
                   key={item.id}
+                  onClick={() => {
+                    if (!item.isRead) markSingleReadMutation.mutate(item.id);
+                  }}
                   className={cn(
-                    'p-3.5 rounded-2xl border transition-all relative group flex items-start space-x-3',
+                    'p-3.5 rounded-2xl border transition-all relative group flex items-start space-x-3 cursor-pointer',
                     item.isRead
                       ? 'bg-surface border-border opacity-80'
                       : 'bg-brand-primary/5 border-brand-primary/20 ring-1 ring-brand-primary/10'
@@ -244,20 +266,12 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, 
                   </div>
 
                   <div className="flex-1 space-y-1">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <h4 className="text-xs font-bold text-text-primary">{item.title}</h4>
-                      <span className="text-[10px] font-medium text-text-secondary">{item.createdAt}</span>
+                      <span className="text-[10px] font-medium text-text-secondary shrink-0">{item.createdAt}</span>
                     </div>
                     <p className="text-xs text-text-secondary leading-normal">{item.message}</p>
                   </div>
-
-                  <button
-                    onClick={() => handleDelete(item.id)}
-                    className="opacity-0 group-hover:opacity-100 p-1 text-text-secondary hover:text-error transition-all"
-                    title="Delete notification"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
                 </div>
               ))
             )}

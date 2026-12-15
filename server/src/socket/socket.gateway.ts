@@ -12,6 +12,87 @@ let io: Server;
 const lastLocationTime = new Map<string, number>();
 
 /**
+ * Maps a domain OrderEvent to a clear human-readable customer milestone notification.
+ */
+export function buildCustomerOrderNotification(
+  event: OrderEvent,
+  order: any,
+  extra?: any
+): { milestone: string; title: string; body: string; soundPriority: 'chime' | 'urgent' } | null {
+  const orderNumber = order?.orderNumber || order?.id?.slice(0, 8) || '';
+  const storeName = order?.store?.name || extra?.storeName || 'Store';
+  const riderName = extra?.riderName || order?.deliveryAssignment?.rider?.fullName || 'Delivery partner';
+
+  switch (event) {
+    case OrderEvent.CONFIRMED:
+      return {
+        milestone: 'CONFIRMED',
+        title: 'Order Confirmed',
+        body: `${storeName} accepted your order #${orderNumber}.`,
+        soundPriority: 'chime',
+      };
+    case OrderEvent.PACKING:
+      return {
+        milestone: 'PACKING',
+        title: 'Preparing Your Order',
+        body: `${storeName} is packing your items for order #${orderNumber}.`,
+        soundPriority: 'chime',
+      };
+    case OrderEvent.READY_FOR_PICKUP:
+      return {
+        milestone: 'READY_FOR_PICKUP',
+        title: 'Order Packed & Ready',
+        body: `Order #${orderNumber} is packed at ${storeName}. Finding a nearby rider.`,
+        soundPriority: 'chime',
+      };
+    case OrderEvent.RIDER_ASSIGNED:
+      return {
+        milestone: 'RIDER_ASSIGNED',
+        title: 'Rider Assigned',
+        body: `${riderName} is on the way to ${storeName} to pick up order #${orderNumber}.`,
+        soundPriority: 'chime',
+      };
+    case OrderEvent.RIDER_ARRIVED_STORE:
+      return {
+        milestone: 'RIDER_ARRIVED_STORE',
+        title: 'Rider Reached Store',
+        body: `${riderName} has arrived at ${storeName} to collect order #${orderNumber}.`,
+        soundPriority: 'chime',
+      };
+    case OrderEvent.OUT_FOR_DELIVERY:
+      return {
+        milestone: 'OUT_FOR_DELIVERY',
+        title: 'Order Picked Up — On the Way',
+        body: `${riderName} has left ${storeName} and is heading to you with order #${orderNumber}.`,
+        soundPriority: 'urgent',
+      };
+    case OrderEvent.RIDER_ARRIVED_CUSTOMER:
+      return {
+        milestone: 'RIDER_ARRIVED_CUSTOMER',
+        title: 'Rider Arrived at Your Location',
+        body: `${riderName} has reached your doorstep with order #${orderNumber}. Share delivery OTP to receive.`,
+        soundPriority: 'urgent',
+      };
+    case OrderEvent.DELIVERED:
+      return {
+        milestone: 'DELIVERED',
+        title: 'Order Delivered',
+        body: `Order #${orderNumber} has been delivered. Thank you for shopping with Aether Mart!`,
+        soundPriority: 'chime',
+      };
+    case OrderEvent.CANCELLED:
+      return {
+        milestone: 'CANCELLED',
+        title: 'Order Cancelled',
+        body: `Order #${orderNumber} has been cancelled.`,
+        soundPriority: 'urgent',
+      };
+    default:
+      return null;
+  }
+}
+
+/**
  * Configure domain event listeners to broadcast database/status updates to Socket.IO clients
  */
 function setupDomainEventListeners(): void {
@@ -19,7 +100,7 @@ function setupDomainEventListeners(): void {
 
   for (const event of events) {
     orderEventEmitter.on(event, (data: { order: any; extra?: any }) => {
-      const { order } = data;
+      const { order, extra } = data;
       if (!order) return;
 
       // Broadcast to specific order tracking room
@@ -28,6 +109,7 @@ function setupDomainEventListeners(): void {
         orderId: order.id,
         status: order.status,
         order,
+        extra,
       });
 
       // Broadcast to customer room
@@ -36,6 +118,7 @@ function setupDomainEventListeners(): void {
         orderId: order.id,
         status: order.status,
         order,
+        extra,
       });
 
       // Broadcast to store/merchant room
@@ -44,11 +127,31 @@ function setupDomainEventListeners(): void {
         orderId: order.id,
         status: order.status,
         order,
+        extra,
       });
 
-      // Notify merchant about new orders instantly
+      // Notify merchant about new orders instantly & persist notification
       if (event === OrderEvent.PLACED) {
         io.to(`store:${order.storeId}`).emit('merchant:new_order', order);
+        (async () => {
+          try {
+            const store = await prisma.store.findUnique({
+              where: { id: order.storeId },
+              include: { merchant: { select: { userId: true } } },
+            });
+            if (store?.merchant?.userId) {
+              await notificationService.createNotification({
+                userId: store.merchant.userId,
+                title: `New Order #${order.orderNumber}`,
+                body: `New order worth ₹${order.totalAmount} received. Tap to accept or manage.`,
+                type: 'MERCHANT_NEW_ORDER',
+                data: { orderId: order.id, orderNumber: order.orderNumber, totalAmount: order.totalAmount },
+              });
+            }
+          } catch (e) {
+            logger.error('Failed to persist merchant new order notification', { error: e });
+          }
+        })();
       }
 
       // Notify online & approved riders about new ready for pickup jobs
@@ -74,11 +177,55 @@ function setupDomainEventListeners(): void {
         })();
       }
 
+      // Let riders know if a pending job was claimed or cancelled so alerts stop immediately
+      if (event === OrderEvent.RIDER_ASSIGNED || event === OrderEvent.CANCELLED) {
+        io.to('riders').emit('rider:job_closed', {
+          orderId: order.id,
+          event,
+        });
+      }
+
+      // Structured milestone notifications for customer
+      const customerNotification = buildCustomerOrderNotification(event, order, extra);
+      if (customerNotification) {
+        const payload = {
+          event,
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          status: order.status,
+          ...customerNotification,
+          timestamp: new Date().toISOString(),
+        };
+        io.to(`customer:${order.customerId}`).emit('customer:order_notification', payload);
+        io.to(`order:${order.id}`).emit('customer:order_notification', payload);
+
+        (async () => {
+          try {
+            const customer = await prisma.customer.findUnique({
+              where: { id: order.customerId },
+              select: { userId: true },
+            });
+            if (customer?.userId) {
+              await notificationService.createNotification({
+                userId: customer.userId,
+                title: customerNotification.title,
+                body: customerNotification.body,
+                type: `ORDER_${customerNotification.milestone}`,
+                data: { orderId: order.id, orderNumber: order.orderNumber, milestone: customerNotification.milestone },
+              });
+            }
+          } catch (e) {
+            logger.error('Failed to persist customer order notification', { error: e });
+          }
+        })();
+      }
+
       // Notify admins about all platform events
       io.to('admins').emit('admin:order_event', {
         event,
         orderId: order.id,
         order,
+        extra,
       });
     });
   }
@@ -93,6 +240,9 @@ export async function initializeSocket(server: http.Server): Promise<Server> {
       origin: [
         process.env.FRONTEND_URL || 'http://localhost:5173',
         'http://localhost:5173',
+        'https://localhost',
+        'http://localhost',
+        'capacitor://localhost',
         'https://aether-mart-six.vercel.app',
       ],
       methods: ['GET', 'POST'],
@@ -265,4 +415,8 @@ export function getIO(): Server {
     throw new Error('Socket.IO server has not been initialized');
   }
   return io;
+}
+
+export function getOptionalIO(): Server | null {
+  return io || null;
 }

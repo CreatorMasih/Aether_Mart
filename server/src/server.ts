@@ -19,6 +19,7 @@ import { initializeCloudinary } from './config/cloudinary.config';
 import { initializeFirebase } from './config/firebase.config';
 import { initializeSocket } from './socket/socket.gateway';
 import { jobsService } from './modules/admin/jobs.service';
+import { getOtpMode } from './common/services/otp.service';
 import { logger } from './utils/logger';
 
 // ─── Validate Critical Environment Variables ──────────────────────────────────
@@ -71,10 +72,18 @@ async function bootstrap(): Promise<void> {
 
   // 6. Start listening
   server.listen(PORT, () => {
+    const otpMode = getOtpMode();
+    const smsEnabled = process.env.SMS_OTP_ENABLED === 'true';
+    const smsProvider = (process.env.SMS_PROVIDER || 'disabled').toLowerCase();
     logger.info(`✅ Server running on http://localhost:${PORT}`);
     logger.info(`📖 API Docs: http://localhost:${PORT}/api/docs`);
     logger.info(`🏥 Health: http://localhost:${PORT}/api/health`);
     logger.info(`🌍 Environment: ${process.env.NODE_ENV}`);
+    if (otpMode === 'dev') {
+      logger.info(`🔐 OTP Mode: DEV (Fixed test OTP 123456 active — external SMS APIs blocked)`);
+    } else {
+      logger.info(`🔐 OTP Mode: PRODUCTION (SMS_OTP_ENABLED=${smsEnabled}, SMS_PROVIDER=${smsProvider})`);
+    }
   });
 
   // ── Graceful Shutdown ────────────────────────────────────────────────────

@@ -15,6 +15,7 @@ import { apiClient } from '../../../core/network/api-client';
 import { useToast } from '../../../hooks/useToast';
 import { formatCurrency } from '../../../utils/formatters';
 import { cn } from '../../../utils/cn';
+import { soundNotificationService } from '../../../core/notifications/sound-notification.service';
 
 export const RiderDashboard: React.FC = () => {
   const navigate = useNavigate();
@@ -22,9 +23,12 @@ export const RiderDashboard: React.FC = () => {
   const { showToast } = useToast();
   const [activeTab, setActiveTab] = useState<'JOBS' | 'ACTIVE' | 'HISTORY' | 'EARNINGS' | 'DOCS'>('JOBS');
 
-  // Geolocation states (Default to Mahasamund platform service area)
-  const [coords, setCoords] = useState<{ lat: number; lng: number }>({ lat: 21.1085, lng: 82.0965 });
+  // Geolocation states (Must be acquired dynamically via browser navigator.geolocation)
+  const [coords, setCoords] = useState<{ lat: number; lng: number; accuracy?: number; timestamp: number } | null>(null);
+  const [gpsError, setGpsError] = useState<string | null>(null);
   const lastHeartbeatTimeRef = React.useRef<number>(0);
+  const MAX_ACCEPTABLE_ACCURACY_METERS = 500;
+  const GPS_STALE_MS = 2 * 60 * 1000; // 2 minutes
 
   // 1. Queries
   const { data: profileMe } = useQuery({
@@ -39,24 +43,38 @@ export const RiderDashboard: React.FC = () => {
   const isOnline = rider?.isOnline ?? false;
   const shiftActive = isOnline; // Shift status maps to online status
 
-  // Throttled GPS watch position on load & online shift (max once per 20 seconds)
+  // Acquire & watch GPS coordinates dynamically (no fake/hardcoded fallback allowed)
   useEffect(() => {
-    if (!navigator.geolocation) return;
+    if (!navigator.geolocation) {
+      setGpsError('Geolocation is not supported by your browser.');
+      return;
+    }
 
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
-        setCoords({ lat, lng });
+        const accuracy = typeof pos.coords.accuracy === 'number' ? Math.round(pos.coords.accuracy) : undefined;
+        if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+          setGpsError('Invalid GPS reading from device.');
+          return;
+        }
+        setCoords({ lat, lng, accuracy, timestamp: Date.now() });
+        if (accuracy !== undefined && accuracy > MAX_ACCEPTABLE_ACCURACY_METERS) {
+          setGpsError(`GPS accuracy is too low (~${accuracy}m). Move to an open area for a stronger signal.`);
+        } else {
+          setGpsError(null);
+        }
 
         const now = Date.now();
-        if (isOnline && (now - lastHeartbeatTimeRef.current > 20000)) {
+        if (isOnline && (now - lastHeartbeatTimeRef.current > 20000) && (accuracy === undefined || accuracy <= MAX_ACCEPTABLE_ACCURACY_METERS)) {
           lastHeartbeatTimeRef.current = now;
           riderService.sendHeartbeat(lat, lng, true).catch(console.error);
         }
       },
       (err) => {
         console.warn('[Rider GPS Watch] Location warning:', err.message);
+        setGpsError(err.message || 'GPS location access denied.');
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
     );
@@ -72,7 +90,7 @@ export const RiderDashboard: React.FC = () => {
 
   const { data: availableDeliveries } = useQuery({
     queryKey: queryKeys.riderAvailableJobs(),
-    queryFn: () => riderService.getAvailableDeliveries(coords.lat, coords.lng),
+    queryFn: () => riderService.getAvailableDeliveries(coords?.lat, coords?.lng),
     refetchInterval: 15000, // Poll available jobs every 15 seconds when online
     enabled: isOnline && !!rider?.id && profileMe?.role === 'RIDER',
   });
@@ -85,6 +103,38 @@ export const RiderDashboard: React.FC = () => {
 
   const assignmentsList = assignmentsData ?? [];
   const availableJobsList = availableDeliveries ?? [];
+  const alertedJobIdsRef = React.useRef<Set<string>>(new Set());
+
+  // Ring loudly for newly discovered available jobs when Rider is online (covers offline->online sync & polling fallback)
+  useEffect(() => {
+    if (!isOnline) {
+      alertedJobIdsRef.current.clear();
+      return;
+    }
+
+    for (const job of availableJobsList) {
+      if (job?.id && !alertedJobIdsRef.current.has(job.id)) {
+        alertedJobIdsRef.current.add(job.id);
+        const orderNum = job.orderNumber || job.id.slice(0, 8);
+        const storeName = job.storeName || job.store?.name || 'Local Store';
+        const triggered = soundNotificationService.startRiderAlert({
+          orderId: job.id,
+          orderNumber: orderNum,
+          title: 'New Delivery Job Available!',
+          body: `Order #${orderNum} ready at ${storeName} (₹${job.deliveryFee ?? 25} payout).`,
+          payload: job,
+        });
+        if (triggered) {
+          showToast({
+            type: 'info',
+            title: 'New Delivery Job! 🛵',
+            description: `Order #${orderNum} at ${storeName} is ready for pickup.`,
+            duration: 6000,
+          });
+        }
+      }
+    }
+  }, [isOnline, availableJobsList, showToast]);
 
   // Separate Active Assignment vs Completed Delivery History
   const activeJob = assignmentsList.find((ass) => 
@@ -101,7 +151,22 @@ export const RiderDashboard: React.FC = () => {
       if (profileMe?.role !== 'RIDER') {
         throw new Error('Signed in account is not a Rider. Please sign out and sign in with a Rider account.');
       }
-      return riderService.sendHeartbeat(coords.lat, coords.lng, nextOnline);
+      if (nextOnline) {
+        if (!coords) {
+          throw new Error('Live device GPS location unavailable. Please enable location permissions to go online.');
+        }
+        if (Date.now() - coords.timestamp > GPS_STALE_MS) {
+          throw new Error('Your GPS location is stale. Please refresh your location before going online.');
+        }
+        if (coords.accuracy !== undefined && coords.accuracy > MAX_ACCEPTABLE_ACCURACY_METERS) {
+          throw new Error(`GPS accuracy is too poor (~${coords.accuracy}m). Move outdoors for a clearer GPS fix.`);
+        }
+        return riderService.sendHeartbeat(coords.lat, coords.lng, true);
+      }
+      // Going offline: preserve last known valid coordinates without writing fake (0, 0)
+      const lat = coords?.lat ?? rider?.currentLatitude ?? 0;
+      const lng = coords?.lng ?? rider?.currentLongitude ?? 0;
+      return riderService.sendHeartbeat(lat, lng, false);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
@@ -123,7 +188,9 @@ export const RiderDashboard: React.FC = () => {
 
   const acceptJobMutation = useMutation({
     mutationFn: (orderId: string) => riderService.acceptDelivery(orderId),
-    onSuccess: () => {
+    onSuccess: (_data, orderId) => {
+      soundNotificationService.stopAlert(orderId);
+      soundNotificationService.stopAllAlerts('RIDER');
       queryClient.invalidateQueries({ queryKey: queryKeys.riderAssignments() });
       queryClient.invalidateQueries({ queryKey: queryKeys.riderAvailableJobs() });
       showToast({
@@ -215,6 +282,35 @@ export const RiderDashboard: React.FC = () => {
           <span>{toggleDutyMutation.isPending ? 'Updating...' : isOnline ? 'DUTY ONLINE' : 'GO ONLINE'}</span>
         </button>
       </div>
+
+      {/* GPS Location Warning Banner if access denied, unacquired, or poor accuracy */}
+      {gpsError && (
+        <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300 text-xs font-semibold flex items-center justify-between gap-2">
+          <span>⚠️ {gpsError}</span>
+          <button 
+            onClick={() => {
+              if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition(
+                  (pos) => {
+                    setCoords({
+                      lat: pos.coords.latitude,
+                      lng: pos.coords.longitude,
+                      accuracy: typeof pos.coords.accuracy === 'number' ? Math.round(pos.coords.accuracy) : undefined,
+                      timestamp: Date.now(),
+                    });
+                    setGpsError(null);
+                  },
+                  (err) => setGpsError(err.message),
+                  { enableHighAccuracy: true, timeout: 10000 }
+                );
+              }
+            }}
+            className="text-[10px] font-bold underline cursor-pointer hover:opacity-80 shrink-0"
+          >
+            Retry GPS
+          </button>
+        </div>
+      )}
 
       {/* Stats Quick Cards */}
       <div className="grid grid-cols-2 gap-2.5">

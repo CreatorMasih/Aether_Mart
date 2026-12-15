@@ -680,9 +680,12 @@ export class MerchantService {
     });
 
     // Dispatch event
-    orderEventEmitter.emitEvent(OrderEvent.CONFIRMED, { 
-      order: { ...order, status: OrderStatus.CONFIRMED },
-      extra: { assignment }
+    orderEventEmitter.emitEvent(OrderEvent.RIDER_ASSIGNED, { 
+      order: {
+        ...order,
+        status: order.status === OrderStatus.PLACED ? OrderStatus.CONFIRMED : order.status,
+      },
+      extra: { assignment, riderId: assignment.riderId, riderName: assignment.rider?.fullName }
     });
 
     return assignment;

@@ -32,6 +32,7 @@ export const LiveOrderTrackingPage: React.FC = () => {
   const [cancelReason, setCancelReason] = useState('');
   const [riderLocOverride, setRiderLocOverride] = useState<{ lat: number; lng: number } | null>(null);
   const [routeMetrics, setRouteMetrics] = useState<{ distanceKm: number; durationMins: number } | null>(null);
+  const [liveMilestone, setLiveMilestone] = useState<'RIDER_ARRIVED_STORE' | 'RIDER_ARRIVED_CUSTOMER' | null>(null);
 
   // 1. Fetch real Order details from PostgreSQL backend
   const { data: order, isLoading, isError } = useQuery({
@@ -45,7 +46,14 @@ export const LiveOrderTrackingPage: React.FC = () => {
   useEffect(() => {
     if (!id) return;
 
-    const handleStatusUpdate = () => {
+    const handleStatusUpdate = (data: any) => {
+      if (data?.event === 'order.rider_arrived_store') {
+        setLiveMilestone('RIDER_ARRIVED_STORE');
+      } else if (data?.event === 'order.rider_arrived_customer') {
+        setLiveMilestone('RIDER_ARRIVED_CUSTOMER');
+      } else if (data?.event === 'order.out_for_delivery' || data?.event === 'order.delivered') {
+        setLiveMilestone(null);
+      }
       queryClient.invalidateQueries({ queryKey: queryKeys.orderDetail(id) });
     };
 
@@ -167,6 +175,16 @@ export const LiveOrderTrackingPage: React.FC = () => {
   const isDelivered = status === 'DELIVERED';
   const getCustomerStatusHeadline = (): string => {
     const riderName = riderInfo?.fullName;
+    if (liveMilestone === 'RIDER_ARRIVED_CUSTOMER' && status === 'OUT_FOR_DELIVERY') {
+      return riderName
+        ? `${riderName} has arrived at your location`
+        : 'Delivery partner has arrived at your location';
+    }
+    if (liveMilestone === 'RIDER_ARRIVED_STORE' && ['READY_FOR_PICKUP', 'CONFIRMED', 'PACKING'].includes(status)) {
+      return riderName
+        ? `${riderName} reached store & collecting order`
+        : 'Delivery partner reached store';
+    }
     switch (status as string) {
       case 'PLACED':
         return 'Waiting for store confirmation';
