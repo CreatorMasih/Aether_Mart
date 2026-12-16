@@ -1,4 +1,5 @@
 import express, { Application, Request, Response, NextFunction } from 'express';
+import path from 'path';
 import helmet from 'helmet';
 import cors from 'cors';
 import compression from 'compression';
@@ -98,6 +99,9 @@ export function createApp(): Application {
   // ── Request Logging ────────────────────────────────────────────────────────
 
   app.use(requestLogger);
+
+  // ── Static Uploads Fallback (Local Dev when Cloudinary is not configured) ──
+  app.use('/uploads', express.static(path.resolve(process.cwd(), 'uploads')));
 
   // ── Global Rate Limiting ───────────────────────────────────────────────────
 

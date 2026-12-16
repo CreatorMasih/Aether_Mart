@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { ArrowRight, Loader2 } from 'lucide-react';
+import { ArrowRight, Loader2, Eye, EyeOff, Lock, Mail } from 'lucide-react';
 import { CountryCodeSelector } from './CountryCodeSelector';
 import { useToast } from '../../../hooks/useToast';
 import { authService } from '../services/auth-service';
@@ -30,6 +30,8 @@ interface LoginFormProps {
 export const LoginForm: React.FC<LoginFormProps> = ({ role, onOtpSent }) => {
   const [countryCode, setCountryCode] = useState<string>('+91');
   const [emailInput, setEmailInput] = useState<string>(role === 'ADMIN' ? '123pratikkumar@gmail.com' : '');
+  const [passwordInput, setPasswordInput] = useState<string>('');
+  const [showPassword, setShowPassword] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [showDevPrompt, setShowDevPrompt] = useState<boolean>(false);
   const [mockEmail, setMockEmail] = useState<string>('');
@@ -112,13 +114,36 @@ export const LoginForm: React.FC<LoginFormProps> = ({ role, onOtpSent }) => {
     await handleIdentifierSubmit(fullPhone, false);
   };
 
-  const handleAdminEmailSubmit = async (e: React.FormEvent) => {
+  const handleAdminPasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!emailInput.includes('@')) {
       showToast({ type: 'error', title: 'Invalid Email', description: 'Please enter a valid Admin email address.' });
       return;
     }
-    await handleIdentifierSubmit(emailInput.trim(), true);
+    if (passwordInput.length < 6) {
+      showToast({ type: 'error', title: 'Invalid Password', description: 'Please enter your Admin password (min 6 characters).' });
+      return;
+    }
+    if (isLoading) return;
+    setIsLoading(true);
+    try {
+      const session = await authService.adminPasswordLogin(emailInput.trim(), passwordInput);
+      showToast({
+        type: 'success',
+        title: 'Admin Login Successful',
+        description: `Welcome back, ${session.user.email || 'Super Admin'}`,
+      });
+      setSession(session.user, session.token);
+      navigate('/a/dashboard');
+    } catch (error: any) {
+      showToast({
+        type: 'error',
+        title: 'Login Failed',
+        description: error.message || 'Invalid admin email or password.',
+      });
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleGoogleClick = () => {
@@ -246,11 +271,11 @@ export const LoginForm: React.FC<LoginFormProps> = ({ role, onOtpSent }) => {
       {/* Title */}
       <div className="text-center space-y-1">
         <h2 className="text-xl font-extrabold text-text-primary">
-          {role === 'ADMIN' ? 'Admin Verification Login' : 'Enter your mobile number'}
+          {role === 'ADMIN' ? 'Super Admin Login' : 'Enter your mobile number'}
         </h2>
         <p className="text-xs text-text-secondary">
           {role === 'ADMIN'
-            ? 'We will send a 6-digit verification code to your Admin email'
+            ? 'Sign in with your Admin email and password'
             : 'We will send a 6-digit verification code to your mobile'}
         </p>
       </div>
@@ -260,7 +285,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({ role, onOtpSent }) => {
         <div className="p-3 border border-amber-500/30 rounded-xl bg-amber-500/10 text-left space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold text-amber-800 uppercase tracking-wider">
-              ⚡ UAT Test Persona (OTP: 123456)
+              {role === 'ADMIN' ? '⚡ Dev Admin Credentials' : '⚡ UAT Test Persona (OTP: 123456)'}
             </span>
           </div>
           <div className="text-xs font-semibold text-amber-900">
@@ -269,12 +294,12 @@ export const LoginForm: React.FC<LoginFormProps> = ({ role, onOtpSent }) => {
                 type="button"
                 onClick={() => {
                   setEmailInput('123pratikkumar@gmail.com');
-                  handleIdentifierSubmit('123pratikkumar@gmail.com', true);
+                  setPasswordInput('password123');
                 }}
-                className="w-full py-1.5 px-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-950 font-bold rounded text-left transition-colors flex items-center justify-between"
+                className="w-full py-1.5 px-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-950 font-bold rounded text-left transition-colors flex items-center justify-between cursor-pointer"
               >
                 <span>👑 Admin: 123pratikkumar@gmail.com</span>
-                <span className="text-[10px] underline">Auto-fill & Send</span>
+                <span className="text-[10px] underline">Auto-fill</span>
               </button>
             )}
             {role === 'CUSTOMER' && (
@@ -320,26 +345,61 @@ export const LoginForm: React.FC<LoginFormProps> = ({ role, onOtpSent }) => {
         </div>
       )}
 
-      {/* Admin Email or Mobile Form */}
+      {/* Admin Password Login or Mobile OTP Form */}
       {role === 'ADMIN' ? (
-        <form onSubmit={handleAdminEmailSubmit} className="space-y-4" noValidate>
+        <form onSubmit={handleAdminPasswordSubmit} className="space-y-4" noValidate>
           <div className="space-y-1.5">
-            <input
-              type="email"
-              placeholder="Admin Email Address"
-              value={emailInput}
-              onChange={(e) => setEmailInput(e.target.value)}
-              disabled={isLoading}
-              className="w-full px-4 py-3 border border-border-primary rounded-xl text-sm font-semibold bg-bg-secondary text-text-primary focus:outline-none focus:ring-2 focus:ring-brand-emerald/20 focus:border-brand-emerald"
-            />
+            <label className="text-[11px] font-bold text-text-secondary uppercase tracking-wider block">
+              Admin Email
+            </label>
+            <div className="relative">
+              <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-text-secondary" />
+              <input
+                type="email"
+                placeholder="Admin Email Address"
+                value={emailInput}
+                onChange={(e) => setEmailInput(e.target.value)}
+                disabled={isLoading}
+                className="w-full pl-10 pr-4 py-3 border border-border-primary rounded-xl text-sm font-semibold bg-bg-secondary text-text-primary focus:outline-none focus:ring-2 focus:ring-brand-emerald/20 focus:border-brand-emerald"
+              />
+            </div>
           </div>
+
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-bold text-text-secondary uppercase tracking-wider block">
+              Password
+            </label>
+            <div className="relative">
+              <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-text-secondary" />
+              <input
+                type={showPassword ? 'text' : 'password'}
+                placeholder="Enter Admin Password"
+                value={passwordInput}
+                onChange={(e) => setPasswordInput(e.target.value)}
+                disabled={isLoading}
+                className="w-full pl-10 pr-11 py-3 border border-border-primary rounded-xl text-sm font-semibold bg-bg-secondary text-text-primary focus:outline-none focus:ring-2 focus:ring-brand-emerald/20 focus:border-brand-emerald"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-text-secondary hover:text-text-primary cursor-pointer"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+
           <button
             type="submit"
-            disabled={isLoading || rateLimitCooldown > 0}
+            disabled={isLoading}
             className="w-full py-3.5 rounded-xl bg-brand-emerald text-white hover:bg-brand-emerald-hover font-bold text-sm transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 shadow-subtle"
           >
-            {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <>Send Admin OTP <ArrowRight className="h-4 w-4" /></>}
+            {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <>Login to Admin Panel <ArrowRight className="h-4 w-4" /></>}
           </button>
+          <p className="text-[11px] text-center text-text-secondary">
+            Password can be changed inside Admin Security using Email OTP verification.
+          </p>
         </form>
       ) : (
         <form onSubmit={phoneForm.handleSubmit(handlePhoneSubmit)} className="space-y-4" noValidate>
@@ -390,31 +450,35 @@ export const LoginForm: React.FC<LoginFormProps> = ({ role, onOtpSent }) => {
         </form>
       )}
 
-      {/* Divider */}
-      <div className="relative flex items-center justify-center">
-        <div className="w-full border-t border-border-primary/60" />
-        <span className="absolute bg-bg-secondary px-3 text-[11px] font-semibold text-text-secondary uppercase tracking-wider">
-          Or
-        </span>
-      </div>
+      {/* Divider & Google Login (Disabled for Admin — Password Only) */}
+      {role !== 'ADMIN' && (
+        <>
+          <div className="relative flex items-center justify-center">
+            <div className="w-full border-t border-border-primary/60" />
+            <span className="absolute bg-bg-secondary px-3 text-[11px] font-semibold text-text-secondary uppercase tracking-wider">
+              Or
+            </span>
+          </div>
 
-      {/* Secondary Google Login Option */}
-      <button
-        type="button"
-        disabled={isLoading}
-        onClick={handleGoogleClick}
-        className={cn(
-          "w-full flex items-center justify-center py-3 px-4 border border-border-primary rounded-xl text-sm font-bold bg-white text-gray-800 hover:bg-gray-50 active:bg-gray-100 transition-all shadow-subtle cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-        )}
-      >
-        <svg className="h-4 h-4 mr-2.5 shrink-0" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
-          <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
-          <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" fill="#FBBC05"/>
-          <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" fill="#EA4335"/>
-        </svg>
-        Continue with Google
-      </button>
+          {/* Secondary Google Login Option */}
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={handleGoogleClick}
+            className={cn(
+              "w-full flex items-center justify-center py-3 px-4 border border-border-primary rounded-xl text-sm font-bold bg-white text-gray-800 hover:bg-gray-50 active:bg-gray-100 transition-all shadow-subtle cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            )}
+          >
+            <svg className="h-4 h-4 mr-2.5 shrink-0" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
+              <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
+              <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" fill="#FBBC05"/>
+              <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" fill="#EA4335"/>
+            </svg>
+            Continue with Google
+          </button>
+        </>
+      )}
 
       {otpMode === 'dev' && showDevPrompt && (
         <div className="mt-4 p-4 border border-border-primary rounded-xl bg-bg-tertiary text-left space-y-3">

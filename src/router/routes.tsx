@@ -55,6 +55,15 @@ const RiderJobActive = lazy(() => import('../features/rider/components/RiderJobA
 
 const AdminDashboard = lazy(() => import('../features/admin/components/AdminDashboard'));
 const AdminUsers = lazy(() => import('../features/admin/components/AdminUsers'));
+const AdminApprovals = lazy(() => import('../features/admin/components/AdminApprovals'));
+const AdminBanners = lazy(() => import('../features/admin/components/AdminBanners'));
+const AdminNotifications = lazy(() => import('../features/admin/components/AdminNotifications'));
+const AdminOrders = lazy(() => import('../features/admin/components/AdminOrders'));
+const AdminCatalog = lazy(() => import('../features/admin/components/AdminCatalog'));
+const AdminCoupons = lazy(() => import('../features/admin/components/AdminCoupons'));
+const AdminFinance = lazy(() => import('../features/admin/components/AdminFinance'));
+const AdminSupport = lazy(() => import('../features/admin/components/AdminSupport'));
+const AdminSecurity = lazy(() => import('../features/admin/components/AdminSecurity'));
 
 // Suspense wrapper helper
 const withSuspense = (Component: React.ComponentType) => (
@@ -281,8 +290,44 @@ export const routes: RouteObject[] = [
             element: withSuspense(AdminDashboard),
           },
           {
+            path: 'approvals',
+            element: withSuspense(AdminApprovals),
+          },
+          {
+            path: 'orders',
+            element: withSuspense(AdminOrders),
+          },
+          {
             path: 'users',
             element: withSuspense(AdminUsers),
+          },
+          {
+            path: 'catalog',
+            element: withSuspense(AdminCatalog),
+          },
+          {
+            path: 'banners',
+            element: withSuspense(AdminBanners),
+          },
+          {
+            path: 'notifications',
+            element: withSuspense(AdminNotifications),
+          },
+          {
+            path: 'coupons',
+            element: withSuspense(AdminCoupons),
+          },
+          {
+            path: 'finance',
+            element: withSuspense(AdminFinance),
+          },
+          {
+            path: 'support',
+            element: withSuspense(AdminSupport),
+          },
+          {
+            path: 'security',
+            element: withSuspense(AdminSecurity),
           },
         ],
       },

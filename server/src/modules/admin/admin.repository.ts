@@ -53,11 +53,17 @@ export class AdminRepository {
             select: {
               id: true,
               fullName: true,
+              gstNumber: true,
+              panNumber: true,
+              fssaiNumber: true,
               isApproved: true,
               store: {
                 select: {
                   id: true,
                   name: true,
+                  address: true,
+                  isOpen: true,
+                  isPaused: true,
                   commissionRate: true,
                   rating: true,
                 },
@@ -69,6 +75,18 @@ export class AdminRepository {
               id: true,
               fullName: true,
               vehicleType: true,
+              vehiclePlateNumber: true,
+              licenseNumber: true,
+              rcNumber: true,
+              isRcUploaded: true,
+              isInsuranceUploaded: true,
+              isLicenseUploaded: true,
+              licenseDocUrl: true,
+              rcDocUrl: true,
+              insuranceDocUrl: true,
+              aadhaarDocUrl: true,
+              photoUrl: true,
+              isOnline: true,
               isApproved: true,
               balance: true,
               rating: true,
@@ -99,12 +117,14 @@ export class AdminRepository {
 
   public async findPendingMerchants() {
     return this.db.merchant.findMany({
-      where: { isApproved: false },
+      where: { isApproved: false, deletedAt: null },
       include: {
         user: {
-          select: { email: true, phone: true },
+          select: { id: true, email: true, phone: true, status: true, createdAt: true },
         },
+        store: true,
       },
+      orderBy: { createdAt: 'desc' },
     });
   }
 
@@ -129,15 +149,33 @@ export class AdminRepository {
       where: { isApproved: false },
       include: {
         user: {
-          select: { email: true, phone: true },
+          select: { id: true, email: true, phone: true, status: true, createdAt: true },
         },
       },
+      orderBy: { createdAt: 'desc' },
     });
   }
 
   public async findRiderById(riderId: string) {
     return this.db.rider.findUnique({
       where: { id: riderId },
+      include: {
+        user: {
+          select: { id: true, email: true, phone: true, status: true },
+        },
+      },
+    });
+  }
+
+  public async updateRider(riderId: string, data: any) {
+    return this.db.rider.update({
+      where: { id: riderId },
+      data,
+      include: {
+        user: {
+          select: { id: true, email: true, phone: true, status: true },
+        },
+      },
     });
   }
 
@@ -526,6 +564,398 @@ export class AdminRepository {
     return this.db.store.update({
       where: { id: merchant.store.id },
       data: { commissionRate: commissionRatePercentage / 100 },
+    });
+  }
+
+  // ─── Master Overview Snapshot ──────────────────────────────────────────────
+
+  public async getMasterOverview(): Promise<any> {
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    const [
+      totalCustomers,
+      totalMerchants,
+      pendingMerchants,
+      totalRiders,
+      onlineRiders,
+      pendingRiders,
+      totalStores,
+      openStores,
+      totalProducts,
+      activeProducts,
+      activeBanners,
+      activeCoupons,
+      openTickets,
+      totalReviews,
+      todayOrders,
+      kpis,
+      funnel,
+      cancellations,
+      lowStockCount,
+      outOfStockCount,
+      pendingPayoutsAgg,
+    ] = await Promise.all([
+      this.db.user.count({ where: { role: UserRole.CUSTOMER } }),
+      this.db.merchant.count({ where: { deletedAt: null } }),
+      this.db.merchant.count({ where: { isApproved: false, deletedAt: null } }),
+      this.db.rider.count(),
+      this.db.rider.count({ where: { isOnline: true } }),
+      this.db.rider.count({ where: { isApproved: false } }),
+      this.db.store.count({ where: { deletedAt: null } }),
+      this.db.store.count({ where: { deletedAt: null, isOpen: true, isPaused: false, isHoliday: false } }),
+      this.db.product.count({ where: { deletedAt: null } }),
+      this.db.product.count({ where: { deletedAt: null, isActive: true } }),
+      this.db.banner.count({ where: { isActive: true } }),
+      this.db.coupon.count({ where: { isActive: true, expiry: { gt: new Date() } } }),
+      this.db.supportTicket.count({ where: { status: { in: ['OPEN', 'IN_PROGRESS'] } } }),
+      this.db.review.count(),
+      this.db.order.count({ where: { createdAt: { gte: startOfToday } } }),
+      this.calculateKPIs(),
+      this.calculateOrderFunnel(),
+      this.calculateCancellationAnalytics(),
+      this.db.inventory.count({ where: { stockQty: { gt: 0, lte: 5 } } }),
+      this.db.inventory.count({ where: { stockQty: { lte: 0 } } }),
+      this.db.payout.aggregate({ where: { status: 'PENDING' }, _sum: { amount: true } }),
+    ]);
+
+    return {
+      users: {
+        totalCustomers,
+        totalMerchants,
+        pendingMerchants,
+        totalRiders,
+        onlineRiders,
+        pendingRiders,
+        totalPendingApprovals: pendingMerchants + pendingRiders,
+      },
+      orders: {
+        todayOrders,
+        activeOrders: kpis.activeOrders,
+        totalOrders: kpis.totalOrders,
+        deliveredOrders: funnel.DELIVERED || 0,
+        cancelledOrders: cancellations.cancelledOrders,
+        cancellationRate: cancellations.cancellationRate,
+        funnel,
+      },
+      finance: {
+        gmv: kpis.gmv,
+        revenue: kpis.revenue,
+        refundedAmount: cancellations.refundedAmount,
+        pendingPayouts: pendingPayoutsAgg._sum.amount || 0,
+      },
+      catalog: {
+        totalStores,
+        openStores,
+        totalProducts,
+        activeProducts,
+        lowStockCount,
+        outOfStockCount,
+      },
+      engagement: {
+        activeBanners,
+        activeCoupons,
+        openTickets,
+        totalReviews,
+        activeUsers30d: kpis.activeUsers,
+      },
+    };
+  }
+
+  // ─── Orders Monitor ────────────────────────────────────────────────────────
+
+  public async findOrders(params: {
+    page: number;
+    limit: number;
+    status?: string;
+    paymentMethod?: string;
+    paymentStatus?: string;
+    search?: string;
+  }) {
+    const { page, limit, status, paymentMethod, paymentStatus, search } = params;
+    const skip = (page - 1) * limit;
+
+    const where: any = {};
+    if (status) where.status = status;
+    if (paymentMethod) where.paymentMethod = paymentMethod;
+    if (paymentStatus) where.paymentStatus = paymentStatus;
+    if (search) {
+      where.OR = [
+        { orderNumber: { contains: search, mode: 'insensitive' } },
+        { customer: { fullName: { contains: search, mode: 'insensitive' } } },
+        { store: { name: { contains: search, mode: 'insensitive' } } },
+      ];
+    }
+
+    const [orders, total] = await Promise.all([
+      this.db.order.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          customer: {
+            select: {
+              id: true,
+              fullName: true,
+              user: { select: { phone: true, email: true } },
+            },
+          },
+          store: { select: { id: true, name: true, address: true } },
+          deliveryAddress: { select: { city: true, streetAddress: true, postalCode: true } },
+          items: { select: { id: true, productName: true, quantity: true, unitPrice: true } },
+          deliveryAssignment: {
+            include: {
+              rider: { select: { id: true, fullName: true, vehicleType: true } },
+            },
+          },
+        },
+      }),
+      this.db.order.count({ where }),
+    ]);
+
+    return { orders, total, page, limit };
+  }
+
+  public async findOrderById(orderId: string) {
+    return this.db.order.findUnique({
+      where: { id: orderId },
+      include: {
+        customer: {
+          include: { user: { select: { id: true, phone: true, email: true } } },
+        },
+        store: true,
+        deliveryAddress: true,
+        items: true,
+        payment: { include: { transactions: true } },
+        deliveryAssignment: {
+          include: {
+            rider: { include: { user: { select: { phone: true, email: true } } } },
+          },
+        },
+      },
+    });
+  }
+
+  // ─── Stores, Products & Categories ─────────────────────────────────────────
+
+  public async findAllStores(search?: string) {
+    const where: any = { deletedAt: null };
+    if (search) {
+      where.OR = [
+        { name: { contains: search, mode: 'insensitive' } },
+        { address: { contains: search, mode: 'insensitive' } },
+      ];
+    }
+    return this.db.store.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        merchant: {
+          select: {
+            id: true,
+            fullName: true,
+            isApproved: true,
+            gstNumber: true,
+            fssaiNumber: true,
+            user: { select: { id: true, phone: true, email: true, status: true } },
+          },
+        },
+        _count: {
+          select: { products: true, orders: true },
+        },
+      },
+    });
+  }
+
+  public async findAllProducts(params: {
+    page: number;
+    limit: number;
+    search?: string;
+    storeId?: string;
+    categoryId?: string;
+    activeFilter?: string;
+  }) {
+    const { page, limit, search, storeId, categoryId, activeFilter } = params;
+    const skip = (page - 1) * limit;
+    const where: any = { deletedAt: null };
+
+    if (search) {
+      where.OR = [
+        { name: { contains: search, mode: 'insensitive' } },
+        { brand: { contains: search, mode: 'insensitive' } },
+        { sku: { contains: search, mode: 'insensitive' } },
+      ];
+    }
+    if (storeId) where.storeId = storeId;
+    if (categoryId) where.categoryId = categoryId;
+    if (activeFilter === 'ACTIVE') where.isActive = true;
+    if (activeFilter === 'INACTIVE') where.isActive = false;
+
+    const [products, total] = await Promise.all([
+      this.db.product.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          store: { select: { id: true, name: true } },
+          category: { select: { id: true, name: true } },
+          images: { take: 1, orderBy: { isPrimary: 'desc' } },
+          variants: { select: { id: true, name: true, price: true, stock: true } },
+          inventories: { select: { stockQty: true, lowStockThreshold: true } },
+        },
+      }),
+      this.db.product.count({ where }),
+    ]);
+
+    return { products, total, page, limit };
+  }
+
+  public async findAllCategories() {
+    return this.db.category.findMany({
+      orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }],
+      include: {
+        _count: { select: { products: true } },
+      },
+    });
+  }
+
+  // ─── Finance & Payouts ─────────────────────────────────────────────────────
+
+  public async getFinanceSummary() {
+    const [payments, payouts, ridersWithBalance, kpis] = await Promise.all([
+      this.db.payment.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+        include: {
+          order: {
+            select: {
+              orderNumber: true,
+              paymentMethod: true,
+              totalAmount: true,
+              status: true,
+              store: { select: { name: true } },
+              customer: { select: { fullName: true } },
+            },
+          },
+        },
+      }),
+      this.db.payout.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+        include: {
+          merchant: { select: { fullName: true, store: { select: { name: true } } } },
+          rider: { select: { fullName: true } },
+        },
+      }),
+      this.db.rider.findMany({
+        where: { balance: { gt: 0 } },
+        select: { id: true, fullName: true, balance: true, bankName: true, bankAccount: true },
+        orderBy: { balance: 'desc' },
+      }),
+      this.calculateKPIs(),
+    ]);
+
+    const codAgg = await this.db.order.aggregate({
+      where: { paymentMethod: 'COD', status: OrderStatus.DELIVERED },
+      _sum: { totalAmount: true },
+      _count: true,
+    });
+
+    const onlineAgg = await this.db.order.aggregate({
+      where: { paymentMethod: { not: 'COD' }, status: OrderStatus.DELIVERED },
+      _sum: { totalAmount: true },
+      _count: true,
+    });
+
+    const refundedAgg = await this.db.payment.aggregate({
+      where: { status: 'REFUNDED' },
+      _sum: { amount: true },
+      _count: true,
+    });
+
+    return {
+      kpis,
+      breakdown: {
+        codTotal: codAgg._sum.totalAmount || 0,
+        codCount: codAgg._count,
+        onlineTotal: onlineAgg._sum.totalAmount || 0,
+        onlineCount: onlineAgg._count,
+        refundedTotal: refundedAgg._sum.amount || 0,
+        refundedCount: refundedAgg._count,
+      },
+      recentPayments: payments,
+      recentPayouts: payouts,
+      riderPendingBalances: ridersWithBalance,
+    };
+  }
+
+  // ─── Support Tickets & Reviews ─────────────────────────────────────────────
+
+  public async findSupportTickets(status?: string) {
+    const where: any = {};
+    if (status) where.status = status;
+    return this.db.supportTicket.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        user: { select: { id: true, email: true, phone: true, role: true } },
+      },
+    });
+  }
+
+  public async updateSupportTicket(ticketId: string, data: any) {
+    return this.db.supportTicket.update({
+      where: { id: ticketId },
+      data,
+      include: {
+        user: { select: { id: true, email: true, phone: true, role: true } },
+      },
+    });
+  }
+
+  public async findRecentReviews() {
+    return this.db.review.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      include: {
+        customer: { select: { fullName: true } },
+        product: { select: { name: true, store: { select: { name: true } } } },
+      },
+    });
+  }
+
+  // ─── Notification Broadcast Helpers ────────────────────────────────────────
+
+  public async findNotificationRecipients(target: 'ALL' | 'CUSTOMER' | 'SHOPKEEPER' | 'RIDER' | 'USER', userId?: string) {
+    if (target === 'USER' && userId) {
+      return this.db.user.findMany({
+        where: { id: userId, isActive: true },
+        select: { id: true, fcmToken: true, role: true },
+      });
+    }
+
+    const where: any = { isActive: true };
+    if (target === 'CUSTOMER') where.role = UserRole.CUSTOMER;
+    else if (target === 'SHOPKEEPER') where.role = UserRole.SHOPKEEPER;
+    else if (target === 'RIDER') where.role = UserRole.RIDER;
+    else where.role = { in: [UserRole.CUSTOMER, UserRole.SHOPKEEPER, UserRole.RIDER] };
+
+    return this.db.user.findMany({
+      where,
+      select: { id: true, fcmToken: true, role: true },
+    });
+  }
+
+  public async findNotificationHistory(limit = 30) {
+    return this.db.auditLog.findMany({
+      where: { action: 'NOTIFICATION_BROADCAST' },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+      include: {
+        user: { select: { email: true, role: true } },
+      },
     });
   }
 }

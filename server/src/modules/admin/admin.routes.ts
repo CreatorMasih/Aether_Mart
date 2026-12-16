@@ -2,6 +2,7 @@ import { Router } from 'express';
 import adminController from './admin.controller';
 import { authenticate } from '../../common/middlewares/auth.middleware';
 import { requireAdmin } from '../../common/middlewares/role.middleware';
+import { uploadSingleImage, uploadDocument } from '../../common/middlewares/upload.middleware';
 
 const router = Router();
 
@@ -538,5 +539,38 @@ router.post('/jobs/trigger', adminController.triggerJobs);
 
 router.get('/audit-logs', adminController.getAuditLogs);
 router.put('/merchants/:merchantId/commission', adminController.updateMerchantCommission);
+
+// Master Platform Overview
+router.get('/overview', adminController.getOverview);
+
+// Banner Image Upload
+router.post('/upload/banner', uploadSingleImage, adminController.uploadBannerImage);
+
+// Rider Documents & Details Management
+router.get('/riders/:riderId/documents', adminController.getRiderDocuments);
+router.post('/riders/:riderId/documents', uploadDocument, adminController.uploadRiderDocument);
+router.delete('/riders/:riderId/documents/:docType', adminController.deleteRiderDocument);
+router.put('/riders/:riderId/details', adminController.updateRiderDetails);
+
+// Broadcast & Targeted Notifications
+router.post('/notifications/send', adminController.sendNotification);
+router.get('/notifications/history', adminController.getNotificationHistory);
+
+// Live Orders Monitor
+router.get('/orders', adminController.getOrders);
+router.get('/orders/:orderId', adminController.getOrderById);
+
+// Stores, Products & Categories
+router.get('/stores', adminController.getStores);
+router.get('/products', adminController.getProducts);
+router.get('/categories', adminController.getCategories);
+
+// Finance & Payouts
+router.get('/finance/summary', adminController.getFinanceSummary);
+
+// Support Tickets & Reviews
+router.get('/support/tickets', adminController.getSupportTickets);
+router.put('/support/tickets/:ticketId', adminController.updateSupportTicket);
+router.get('/reviews', adminController.getReviews);
 
 export default router;

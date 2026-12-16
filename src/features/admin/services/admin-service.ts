@@ -42,8 +42,8 @@ export class AdminService {
     return res.data.data as any[];
   }
 
-  async approveMerchant(merchantId: string, approve: boolean) {
-    const res = await apiClient.put(`/admin/merchants/${merchantId}/approve`, { approve });
+  async approveMerchant(merchantId: string, approve: boolean, rejectionReason?: string) {
+    const res = await apiClient.put(`/admin/merchants/${merchantId}/approve`, { approve, rejectionReason });
     return res.data.data;
   }
 
@@ -58,8 +58,8 @@ export class AdminService {
     return res.data.data as any[];
   }
 
-  async approveRider(riderId: string, approve: boolean) {
-    const res = await apiClient.put(`/admin/riders/${riderId}/approve`, { approve });
+  async approveRider(riderId: string, approve: boolean, rejectionReason?: string) {
+    const res = await apiClient.put(`/admin/riders/${riderId}/approve`, { approve, rejectionReason });
     return res.data.data;
   }
 
@@ -178,6 +178,133 @@ export class AdminService {
   async triggerJobs() {
     const res = await apiClient.post('/admin/jobs/trigger');
     return res.data.data;
+  }
+
+  // ─── Master Overview ───────────────────────────────────────────────────────
+  async getOverview() {
+    const res = await apiClient.get('/admin/overview');
+    return res.data.data as any;
+  }
+
+  // ─── Banner Image Upload ───────────────────────────────────────────────────
+  async uploadBannerImage(file: File) {
+    const formData = new FormData();
+    formData.append('image', file);
+    const res = await apiClient.post('/admin/upload/banner', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return res.data.data as { url: string; publicId: string };
+  }
+
+  // ─── Rider Documents & Details ─────────────────────────────────────────────
+  async getRiderDocuments(riderId: string) {
+    const res = await apiClient.get(`/admin/riders/${riderId}/documents`);
+    return res.data.data as any;
+  }
+
+  async uploadRiderDocument(
+    riderId: string,
+    docType: 'LICENSE' | 'RC' | 'INSURANCE' | 'AADHAAR' | 'PHOTO',
+    file: File
+  ) {
+    const formData = new FormData();
+    formData.append('document', file);
+    formData.append('docType', docType);
+    const res = await apiClient.post(`/admin/riders/${riderId}/documents`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return res.data.data as { rider: any; uploaded: { url: string; publicId: string } };
+  }
+
+  async deleteRiderDocument(
+    riderId: string,
+    docType: 'LICENSE' | 'RC' | 'INSURANCE' | 'AADHAAR' | 'PHOTO'
+  ) {
+    const res = await apiClient.delete(`/admin/riders/${riderId}/documents/${docType}`);
+    return res.data.data as any;
+  }
+
+  async updateRiderDetails(riderId: string, data: any) {
+    const res = await apiClient.put(`/admin/riders/${riderId}/details`, data);
+    return res.data.data as any;
+  }
+
+  // ─── Notifications Broadcast & History ─────────────────────────────────────
+  async sendNotification(payload: {
+    target: 'ALL' | 'CUSTOMER' | 'SHOPKEEPER' | 'RIDER' | 'USER';
+    userId?: string;
+    title: string;
+    body: string;
+    type?: 'PROMO' | 'ALERT' | 'UPDATE' | 'SYSTEM';
+    link?: string;
+  }) {
+    const res = await apiClient.post('/admin/notifications/send', payload);
+    return res.data.data as { recipientCount: number; pushSentCount: number; target: string; title: string };
+  }
+
+  async getNotificationHistory() {
+    const res = await apiClient.get('/admin/notifications/history');
+    return res.data.data as any[];
+  }
+
+  // ─── Orders, Catalog, Finance, Support Monitors ────────────────────────────
+  async getOrders(params: {
+    page?: number;
+    limit?: number;
+    status?: string;
+    paymentMethod?: string;
+    paymentStatus?: string;
+    search?: string;
+  }) {
+    const res = await apiClient.get('/admin/orders', { params });
+    return res.data.data as { orders: any[]; total: number; page: number; limit: number };
+  }
+
+  async getOrderById(orderId: string) {
+    const res = await apiClient.get(`/admin/orders/${orderId}`);
+    return res.data.data as any;
+  }
+
+  async getStores(search?: string) {
+    const res = await apiClient.get('/admin/stores', { params: { search: search || undefined } });
+    return res.data.data as any[];
+  }
+
+  async getProducts(params: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    storeId?: string;
+    categoryId?: string;
+    activeFilter?: string;
+  }) {
+    const res = await apiClient.get('/admin/products', { params });
+    return res.data.data as { products: any[]; total: number; page: number; limit: number };
+  }
+
+  async getCategories() {
+    const res = await apiClient.get('/admin/categories');
+    return res.data.data as any[];
+  }
+
+  async getFinanceSummary() {
+    const res = await apiClient.get('/admin/finance/summary');
+    return res.data.data as any;
+  }
+
+  async getSupportTickets(status?: string) {
+    const res = await apiClient.get('/admin/support/tickets', { params: { status: status || undefined } });
+    return res.data.data as any[];
+  }
+
+  async updateSupportTicket(ticketId: string, data: { status?: string; priority?: string }) {
+    const res = await apiClient.put(`/admin/support/tickets/${ticketId}`, data);
+    return res.data.data as any;
+  }
+
+  async getReviews() {
+    const res = await apiClient.get('/admin/reviews');
+    return res.data.data as any[];
   }
 }
 

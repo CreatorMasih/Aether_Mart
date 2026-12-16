@@ -9,6 +9,7 @@ import { createModuleLogger } from '../../utils/logger';
 import emailService from '../../common/services/email.service';
 import { v4 as uuidv4 } from 'uuid';
 import { googleAuthService } from './google.service';
+import { compareValue, hashValue } from '../../utils/hash.util';
 
 const log = createModuleLogger('AuthService');
 
@@ -17,6 +18,14 @@ export class AuthService {
    * Triggers OTP generation and delivery.
    */
   public async sendOtp(identifier: string, type: OtpChannel, role: UserRole): Promise<boolean> {
+    if (role === UserRole.ADMIN) {
+      throw new AppError(
+        'Admin login uses email and password. OTP login is disabled for Admin accounts.',
+        HttpStatus.BAD_REQUEST,
+        ErrorCodes.INVALID_PAYLOAD
+      );
+    }
+
     // Check if account is suspended/blocked first if user exists
     const user = await authRepository.findUserByIdentifier(identifier);
     if (user && (user.status === UserStatus.BLOCKED || user.status === UserStatus.SUSPENDED)) {
@@ -44,6 +53,14 @@ export class AuthService {
     userAgent?: string;
     ipAddress?: string;
   }): Promise<{ tokens: any; user: any }> {
+    if (params.role === UserRole.ADMIN) {
+      throw new AppError(
+        'Admin login uses email and password. OTP login is disabled for Admin accounts.',
+        HttpStatus.BAD_REQUEST,
+        ErrorCodes.INVALID_PAYLOAD
+      );
+    }
+
     // 1. Verify OTP
     await otpService.verifyOtp(params.identifier, params.code, params.role, 'LOGIN');
 
@@ -258,6 +275,177 @@ export class AuthService {
       tokens,
       user: userSession,
     };
+  }
+
+  /**
+   * Admin Login with Email & Password (No OTP on login).
+   */
+  public async adminPasswordLogin(params: {
+    email: string;
+    password: string;
+    deviceId?: string;
+    userAgent?: string;
+    ipAddress?: string;
+  }): Promise<{ tokens: any; user: any }> {
+    const normalizedEmail = params.email.trim().toLowerCase();
+    const user = await prisma.user.findFirst({
+      where: {
+        email: { equals: normalizedEmail, mode: 'insensitive' },
+        role: UserRole.ADMIN,
+      },
+    });
+
+    if (!user) {
+      throw new UnauthorizedError('Invalid admin email or password.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    if (user.status === UserStatus.BLOCKED || user.status === UserStatus.SUSPENDED) {
+      throw new AppError(
+        `This account is ${user.status.toLowerCase()}. Please contact support.`,
+        HttpStatus.FORBIDDEN,
+        ErrorCodes.ACCOUNT_SUSPENDED
+      );
+    }
+
+    if (!user.passwordHash) {
+      throw new AppError(
+        'Password is not configured for this admin account. Contact system owner.',
+        HttpStatus.BAD_REQUEST,
+        ErrorCodes.INVALID_CREDENTIALS
+      );
+    }
+
+    const isPasswordValid = await compareValue(params.password, user.passwordHash);
+    if (!isPasswordValid) {
+      throw new UnauthorizedError('Invalid admin email or password.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    const tokenFamily = uuidv4();
+    const payload = {
+      userId: user.id,
+      role: user.role,
+      email: user.email || undefined,
+      phone: user.phone || undefined,
+    };
+
+    const tokens = generateTokenPair(payload);
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+    await authRepository.createRefreshToken({
+      userId: user.id,
+      token: tokens.refreshToken,
+      expiresAt,
+      deviceId: params.deviceId,
+      userAgent: params.userAgent,
+      ipAddress: params.ipAddress,
+      family: tokenFamily,
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        userId: user.id,
+        action: 'ADMIN_PASSWORD_LOGIN',
+        targetType: 'User',
+        targetId: user.id,
+        ipAddress: params.ipAddress || null,
+      },
+    });
+
+    const userSession = {
+      id: user.id,
+      phone: user.phone || undefined,
+      email: user.email || undefined,
+      fullName: 'Super Admin',
+      role: user.role,
+      isProfileComplete: true,
+      walletBalance: 0,
+      avatarUrl: undefined,
+      savedAddresses: [],
+    };
+
+    log.info(`Admin logged in with password: ${user.email}`);
+    return { tokens, user: userSession };
+  }
+
+  /**
+   * Step 1 of Admin Password Change: Verify current password & send OTP to Admin's Email.
+   */
+  public async sendAdminPasswordChangeOtp(userId: string, currentPassword: string): Promise<{ email: string }> {
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user || user.role !== UserRole.ADMIN) {
+      throw new ForbiddenError('Only admin accounts can use this endpoint.');
+    }
+
+    if (!user.email) {
+      throw new AppError('Admin account does not have a registered email address for OTP.', HttpStatus.BAD_REQUEST, ErrorCodes.INVALID_PAYLOAD);
+    }
+
+    if (!user.passwordHash) {
+      throw new AppError('No password set for this admin account.', HttpStatus.BAD_REQUEST, ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    const isCurrentValid = await compareValue(currentPassword, user.passwordHash);
+    if (!isCurrentValid) {
+      throw new UnauthorizedError('Current password is incorrect.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    await otpService.generateAndSendOtp(user.email, OtpChannel.EMAIL, UserRole.ADMIN, 'ADMIN_PASSWORD_CHANGE');
+    log.info(`Password change OTP sent to admin email ${user.email}`);
+    return { email: user.email };
+  }
+
+  /**
+   * Step 2 of Admin Password Change: Verify Email OTP & Current Password, update passwordHash.
+   */
+  public async confirmAdminPasswordChange(params: {
+    userId: string;
+    currentPassword: string;
+    otp: string;
+    newPassword: string;
+    ipAddress?: string;
+  }): Promise<{ success: boolean }> {
+    const user = await prisma.user.findUnique({ where: { id: params.userId } });
+    if (!user || user.role !== UserRole.ADMIN) {
+      throw new ForbiddenError('Only admin accounts can use this endpoint.');
+    }
+
+    if (!user.email) {
+      throw new AppError('Admin account does not have a registered email address.', HttpStatus.BAD_REQUEST, ErrorCodes.INVALID_PAYLOAD);
+    }
+
+    if (!user.passwordHash) {
+      throw new AppError('No password set for this admin account.', HttpStatus.BAD_REQUEST, ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    const isCurrentValid = await compareValue(params.currentPassword, user.passwordHash);
+    if (!isCurrentValid) {
+      throw new UnauthorizedError('Current password is incorrect.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    // Verify 6-digit OTP sent to admin email
+    await otpService.verifyOtp(user.email, params.otp, UserRole.ADMIN, 'ADMIN_PASSWORD_CHANGE');
+
+    const newHash = await hashValue(params.newPassword);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash: newHash },
+    });
+
+    // Revoke all old refresh tokens for security
+    await authRepository.revokeAllRefreshTokensForUser(user.id);
+
+    await prisma.auditLog.create({
+      data: {
+        userId: user.id,
+        action: 'ADMIN_PASSWORD_CHANGED',
+        targetType: 'User',
+        targetId: user.id,
+        ipAddress: params.ipAddress || null,
+      },
+    });
+
+    log.info(`Admin ${user.email} successfully changed password via Email OTP`);
+    return { success: true };
   }
 
   /**

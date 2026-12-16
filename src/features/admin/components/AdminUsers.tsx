@@ -5,12 +5,14 @@ import {
   Store, 
   Truck, 
   Star,
-  Search
+  Search,
+  FileText
 } from 'lucide-react';
 import { queryKeys } from '../../../core/network/queryKeys';
 import { adminService } from '../services/admin-service';
 import { formatCurrency } from '../../../utils/formatters';
 import { cn } from '../../../utils/cn';
+import { RiderDocumentsModal } from './RiderDocumentsModal';
 
 type UserSegmentTab = 'MERCHANTS' | 'RIDERS' | 'CUSTOMERS';
 
@@ -18,6 +20,7 @@ export const AdminUsers: React.FC = () => {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<UserSegmentTab>('MERCHANTS');
   const [search, setSearch] = useState('');
+  const [selectedRiderId, setSelectedRiderId] = useState<string | null>(null);
 
   // Map tab to backend UserRole enum
   const roleFilter = activeTab === 'MERCHANTS' ? 'SHOPKEEPER' : activeTab === 'RIDERS' ? 'RIDER' : 'CUSTOMER';
@@ -233,10 +236,10 @@ export const AdminUsers: React.FC = () => {
                 <thead>
                   <tr className="border-b border-border-primary/60 text-text-secondary text-[9px] uppercase tracking-wider">
                     <th className="pb-3.5 pl-2">Driver Name</th>
-                    <th className="pb-3.5">KYC Verified</th>
-                    <th className="pb-3.5">Rating</th>
-                    <th className="pb-3.5">Vehicle Type</th>
-                    <th className="pb-3.5">Earnings Wallet</th>
+                    <th className="pb-3.5">Status / KYC</th>
+                    <th className="pb-3.5">Docs</th>
+                    <th className="pb-3.5">Vehicle</th>
+                    <th className="pb-3.5">Wallet</th>
                     <th className="pb-3.5 text-right pr-2">Actions</th>
                   </tr>
                 </thead>
@@ -245,11 +248,23 @@ export const AdminUsers: React.FC = () => {
                     usersData.users.map((u: any) => {
                       const r = u.rider;
                       if (!r) return null;
+                      const docsCount = [r.licenseDocUrl, r.rcDocUrl, r.insuranceDocUrl, r.aadhaarDocUrl, r.photoUrl].filter(Boolean).length;
                       return (
                         <tr key={u.id} className="hover:bg-bg-tertiary/20">
                           <td className="py-4 pl-2 font-extrabold text-text-primary">
-                            {r.fullName}
-                            <span className="text-[8px] text-text-secondary block font-semibold mt-0.5">{u.id} • {u.phone || u.email}</span>
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={cn(
+                                  'h-2 w-2 rounded-full shrink-0',
+                                  r.isOnline ? 'bg-brand-emerald' : 'bg-slate-400'
+                                )}
+                                title={r.isOnline ? 'Online' : 'Offline'}
+                              />
+                              <span>{r.fullName}</span>
+                            </div>
+                            <span className="text-[8px] text-text-secondary block font-semibold mt-0.5">
+                              {u.phone || u.email} • ★ {(r.rating || 0).toFixed(1)} • {r.isOnline ? 'ONLINE' : 'OFFLINE'}
+                            </span>
                           </td>
                           <td className="py-4">
                             <span className={cn(
@@ -262,15 +277,30 @@ export const AdminUsers: React.FC = () => {
                             </span>
                           </td>
                           <td className="py-4">
-                            <span className="flex items-center gap-1">
-                              {(r.rating || 0).toFixed(1)} <Star className="h-3.5 w-3.5 fill-brand-emerald text-brand-emerald" />
-                            </span>
+                            <button
+                              onClick={() => setSelectedRiderId(r.id)}
+                              className="px-2.5 py-1 rounded-lg bg-brand-violet/10 text-brand-violet hover:bg-brand-violet/20 font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <FileText className="h-3 w-3" />
+                              {docsCount}/5 Docs
+                            </button>
                           </td>
-                          <td className="py-4 text-text-primary font-bold uppercase">{r.vehicleType}</td>
+                          <td className="py-4 text-text-primary font-bold uppercase">
+                            {r.vehicleType}
+                            {r.vehiclePlateNumber && (
+                              <span className="block text-[9px] text-text-secondary">{r.vehiclePlateNumber}</span>
+                            )}
+                          </td>
                           <td className="py-4 font-heading font-extrabold text-text-primary">
                             {formatCurrency(r.balance)}
                           </td>
                           <td className="py-4 text-right pr-2 space-x-2">
+                            <button
+                              onClick={() => setSelectedRiderId(r.id)}
+                              className="py-1 px-2.5 border border-brand-violet/30 text-brand-violet hover:bg-brand-violet/10 rounded font-bold cursor-pointer transition-all"
+                            >
+                              Upload Docs
+                            </button>
                             {!r.isApproved && (
                               <button
                                 onClick={() => handleApproveRider(r.id)}
@@ -368,6 +398,8 @@ export const AdminUsers: React.FC = () => {
         )}
       </div>
 
+      {/* Rider Documents Upload & KYC Modal */}
+      <RiderDocumentsModal riderId={selectedRiderId} onClose={() => setSelectedRiderId(null)} />
     </div>
   );
 };

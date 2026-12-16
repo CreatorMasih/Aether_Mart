@@ -1,7 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { MapPin, Star, AlertTriangle, ChevronRight } from 'lucide-react';
+import { MapPin, Star, AlertTriangle, ChevronRight, ChevronLeft } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useCustomerStore } from '../store/customer-store';
 import { catalogService } from '../services/catalog-service';
@@ -17,6 +17,7 @@ import { SEOHead } from '../../../components/seo/SEOHead';
 export const HomeScreen: React.FC = () => {
   const navigate = useNavigate();
   const { selectedAddress, setSelectedAddress } = useCustomerStore();
+  const [activeBannerIdx, setActiveBannerIdx] = useState(0);
 
   // Auto-resolve location on mount if not selected
   useEffect(() => {
@@ -71,6 +72,17 @@ export const HomeScreen: React.FC = () => {
     queryFn: () => catalogService.getCategories(),
     enabled: isServiceable,
   });
+
+  const dynamicBanners: any[] = Array.isArray((homeFeed as any)?.banners) ? (homeFeed as any).banners : [];
+  const slidesCount = dynamicBanners.length > 0 ? dynamicBanners.length : 1;
+
+  useEffect(() => {
+    if (slidesCount <= 1) return;
+    const timer = setInterval(() => {
+      setActiveBannerIdx((prev) => (prev + 1) % slidesCount);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [slidesCount]);
 
   // Parallel Category Shelf Queries — removed (sections 6–9 removed from home page)
 
@@ -156,6 +168,34 @@ export const HomeScreen: React.FC = () => {
   }
 
   const feed = homeFeed!;
+  const slides =
+    dynamicBanners.length > 0
+      ? dynamicBanners
+      : [
+          {
+            id: 'default-hero',
+            title: 'Fresh Groceries — Aether Mart Mahasamund',
+            imageUrl: '/Fresh_Groceries_Delivered_in_Mahasamund.png',
+            linkType: null,
+            linkTarget: null,
+          },
+        ];
+
+  const safeSlideIdx = activeBannerIdx % slides.length;
+  const currentBanner = slides[safeSlideIdx];
+
+  const handleBannerClick = (banner: any) => {
+    if (!banner?.linkType || !banner?.linkTarget) return;
+    if (banner.linkType === 'CATEGORY') {
+      navigate(`/c/category/${banner.linkTarget}`);
+    } else if (banner.linkType === 'STORE') {
+      navigate(`/c/store/${banner.linkTarget}`);
+    } else if (banner.linkType === 'PRODUCT') {
+      navigate(`/c/product/${banner.linkTarget}`);
+    } else if (banner.linkType === 'EXTERNAL') {
+      window.open(banner.linkTarget, '_blank', 'noopener,noreferrer');
+    }
+  };
 
   return (
     <>
@@ -170,14 +210,61 @@ export const HomeScreen: React.FC = () => {
         animate="animate"
         className="space-y-5 sm:space-y-8 pb-12"
       >
-        {/* 1. HERO BANNER IMAGE */}
-        <section aria-label="Hero Banner" className="select-none">
-          <div className="w-full rounded-2xl sm:rounded-3xl overflow-hidden shadow-lg">
+        {/* 1. DYNAMIC HERO BANNER CAROUSEL */}
+        <section aria-label="Hero Banner" className="select-none relative">
+          <div
+            onClick={() => handleBannerClick(currentBanner)}
+            className={`w-full rounded-2xl sm:rounded-3xl overflow-hidden shadow-lg relative ${
+              currentBanner?.linkTarget ? 'cursor-pointer' : ''
+            }`}
+          >
             <img
-              src="/Fresh_Groceries_Delivered_in_Mahasamund.png"
-              alt="Fresh Groceries — Aether Mart Mahasamund"
-              className="w-full h-auto sm:h-56 md:h-70 object-contain sm:object-cover"
+              src={currentBanner.imageUrl}
+              alt={currentBanner.title || 'Aether Mart Banner'}
+              className="w-full h-44 sm:h-56 md:h-72 object-cover transition-all duration-500"
             />
+            {slides.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveBannerIdx((prev) => (prev - 1 + slides.length) % slides.length);
+                  }}
+                  aria-label="Previous banner"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 h-8 w-8 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center backdrop-blur-xs cursor-pointer transition-all"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveBannerIdx((prev) => (prev + 1) % slides.length);
+                  }}
+                  aria-label="Next banner"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 h-8 w-8 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center backdrop-blur-xs cursor-pointer transition-all"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+                <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-black/35 px-2.5 py-1 rounded-full backdrop-blur-xs">
+                  {slides.map((s: any, idx: number) => (
+                    <button
+                      key={s.id || idx}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveBannerIdx(idx);
+                      }}
+                      aria-label={`Slide ${idx + 1}`}
+                      className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                        idx === safeSlideIdx ? 'w-5 bg-white' : 'w-1.5 bg-white/50'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         </section>
 

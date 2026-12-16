@@ -103,6 +103,64 @@ export class AuthService extends BaseRepository {
     });
   }
 
+  /**
+   * Admin Login with Email & Password (No OTP on login)
+   */
+  public async adminPasswordLogin(email: string, password: string): Promise<AuthResponseDTO> {
+    return this.executeRequest(async () => {
+      interface BackendResponse<T> {
+        success: boolean;
+        data: T;
+        message: string;
+      }
+      const response = await this.client.post<BackendResponse<AuthResponseDTO>>(
+        '/auth/admin/login',
+        { email, password }
+      );
+      return response.data.data;
+    });
+  }
+
+  /**
+   * Admin Change Password — Step 1: Send Email OTP
+   */
+  public async adminSendPasswordChangeOtp(currentPassword: string): Promise<{ email: string }> {
+    return this.executeRequest(async () => {
+      interface BackendResponse<T> {
+        success: boolean;
+        data: T;
+        message: string;
+      }
+      const response = await this.client.post<BackendResponse<{ email: string }>>(
+        '/auth/admin/change-password/send-otp',
+        { currentPassword }
+      );
+      return response.data.data;
+    });
+  }
+
+  /**
+   * Admin Change Password — Step 2: Verify Email OTP & Update Password
+   */
+  public async adminConfirmPasswordChange(params: {
+    currentPassword: string;
+    otp: string;
+    newPassword: string;
+  }): Promise<{ success: boolean }> {
+    return this.executeRequest(async () => {
+      interface BackendResponse<T> {
+        success: boolean;
+        data: T;
+        message: string;
+      }
+      const response = await this.client.post<BackendResponse<{ success: boolean }>>(
+        '/auth/admin/change-password/confirm',
+        params
+      );
+      return response.data.data;
+    });
+  }
+
   private currentUserPromise: Promise<User> | null = null;
 
   /**

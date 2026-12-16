@@ -57,12 +57,26 @@ export const CustomerLayout: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
     };
 
+    const handleAdminNotification = (payload: any) => {
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      if (payload?.title) {
+        showToast({
+          type: 'info',
+          title: payload.title,
+          description: payload.body || '',
+          duration: 6000,
+        });
+      }
+    };
+
     socketService.on('customer:order_notification', handleOrderMilestoneNotification);
     socketService.on('order:status_update', handleStatusUpdate);
+    socketService.on('notification:new', handleAdminNotification);
 
     return () => {
       socketService.off('customer:order_notification', handleOrderMilestoneNotification);
       socketService.off('order:status_update', handleStatusUpdate);
+      socketService.off('notification:new', handleAdminNotification);
     };
   }, [user, queryClient, showToast]);
 

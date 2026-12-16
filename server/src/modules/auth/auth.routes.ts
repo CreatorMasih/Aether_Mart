@@ -2,8 +2,17 @@ import { Router } from 'express';
 import { authController } from './auth.controller';
 import { validate } from '../../common/middlewares/validate.middleware';
 import { authenticate } from '../../common/middlewares/auth.middleware';
+import { requireAdmin } from '../../common/middlewares/role.middleware';
 import { authRateLimiter, otpRateLimiter } from '../../common/middlewares/rateLimit.middleware';
-import { sendOtpSchema, verifyOtpSchema, completeProfileSchema, googleLoginSchema } from './auth.validator';
+import {
+  sendOtpSchema,
+  verifyOtpSchema,
+  completeProfileSchema,
+  googleLoginSchema,
+  adminPasswordLoginSchema,
+  adminChangePasswordSendOtpSchema,
+  adminChangePasswordConfirmSchema,
+} from './auth.validator';
 
 const router = Router();
 
@@ -95,6 +104,25 @@ router.post('/send-otp', otpRateLimiter, validate(sendOtpSchema), authController
 router.post('/verify-otp', authRateLimiter, validate(verifyOtpSchema), authController.verifyOtp);
 
 router.post('/google-login', authRateLimiter, validate(googleLoginSchema), authController.googleLogin);
+
+// Admin Password Auth (Password for login, Email OTP for password change)
+router.post('/admin/login', authRateLimiter, validate(adminPasswordLoginSchema), authController.adminPasswordLogin);
+router.post(
+  '/admin/change-password/send-otp',
+  authenticate,
+  requireAdmin,
+  otpRateLimiter,
+  validate(adminChangePasswordSendOtpSchema),
+  authController.adminChangePasswordSendOtp
+);
+router.post(
+  '/admin/change-password/confirm',
+  authenticate,
+  requireAdmin,
+  authRateLimiter,
+  validate(adminChangePasswordConfirmSchema),
+  authController.adminChangePasswordConfirm
+);
 
 /**
  * @swagger

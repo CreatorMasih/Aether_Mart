@@ -280,12 +280,17 @@ model Rider {
   fullName           String
   vehicleType        VehicleType
   vehiclePlateNumber String?
-  licenseNumber      String?
-  rcNumber           String?
-  isRcUploaded       Boolean      @default(true)
-  isInsuranceUploaded Boolean     @default(true)
-  isLicenseUploaded   Boolean     @default(true)
-  balance            Float        @default(0.0)
+  licenseNumber       String?
+  rcNumber            String?
+  isRcUploaded        Boolean      @default(false)
+  isInsuranceUploaded Boolean      @default(false)
+  isLicenseUploaded   Boolean      @default(false)
+  licenseDocUrl       String?
+  rcDocUrl            String?
+  insuranceDocUrl     String?
+  aadhaarDocUrl       String?
+  photoUrl            String?
+  balance             Float        @default(0.0)
   bankAccount        String?
   bankName           String?
   isOnline           Boolean      @default(false)

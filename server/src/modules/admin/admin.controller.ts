@@ -13,7 +13,11 @@ import {
   updateCouponSchema,
   bulkSettingsSchema,
   updateCommissionSchema,
+  updateRiderDetailsSchema,
+  sendNotificationSchema,
+  updateSupportTicketSchema,
 } from './admin.validator';
+import { BadRequestError } from '../../common/middlewares/errorHandler.middleware';
 
 export class AdminController {
   // ─── User Management ────────────────────────────────────────────────────────
@@ -67,7 +71,13 @@ export class AdminController {
       const payload = approveMerchantSchema.parse(req.body);
       const ipAddress = (req.ip || '127.0.0.1') as string;
 
-      const data = await adminService.approveMerchant(adminUserId, merchantId, payload.approve, ipAddress);
+      const data = await adminService.approveMerchant(
+        adminUserId,
+        merchantId,
+        payload.approve,
+        ipAddress,
+        payload.rejectionReason
+      );
       sendSuccess(res, data, `Merchant approval set to ${payload.approve}`);
     } catch (error) {
       next(error);
@@ -92,7 +102,13 @@ export class AdminController {
       const payload = approveRiderSchema.parse(req.body);
       const ipAddress = (req.ip || '127.0.0.1') as string;
 
-      const data = await adminService.approveRider(adminUserId, riderId, payload.approve, ipAddress);
+      const data = await adminService.approveRider(
+        adminUserId,
+        riderId,
+        payload.approve,
+        ipAddress,
+        payload.rejectionReason
+      );
       sendSuccess(res, data, `Rider approval set to ${payload.approve}`);
     } catch (error) {
       next(error);
@@ -340,6 +356,229 @@ export class AdminController {
 
       const data = await adminService.updateMerchantCommission(adminUserId, merchantId, commissionRate, ipAddress);
       sendSuccess(res, data, 'Merchant commission rate adjusted successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // ─── Master Overview ───────────────────────────────────────────────────────
+
+  public async getOverview(_req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await adminService.getMasterOverview();
+      sendSuccess(res, data, 'Master platform overview retrieved successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // ─── Banner Image Upload ───────────────────────────────────────────────────
+
+  public async uploadBannerImage(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.file) {
+        throw new BadRequestError('Banner image file is required (field name: image)');
+      }
+      const uploaded = await adminService.uploadBannerImage(req.file);
+      sendSuccess(res, uploaded, 'Banner image uploaded successfully', 201);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // ─── Rider Documents & Details ─────────────────────────────────────────────
+
+  public async getRiderDocuments(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const riderId = req.params.riderId as string;
+      const data = await adminService.getRiderDocuments(riderId);
+      sendSuccess(res, data, 'Rider documents retrieved successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async uploadRiderDocument(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const adminUserId = req.user!.userId;
+      const riderId = req.params.riderId as string;
+      const docType = String(req.body.docType || '').toUpperCase() as
+        | 'LICENSE'
+        | 'RC'
+        | 'INSURANCE'
+        | 'AADHAAR'
+        | 'PHOTO';
+      const allowed = ['LICENSE', 'RC', 'INSURANCE', 'AADHAAR', 'PHOTO'];
+      if (!allowed.includes(docType)) {
+        throw new BadRequestError(`docType must be one of: ${allowed.join(', ')}`);
+      }
+      if (!req.file) {
+        throw new BadRequestError('Document file is required (field name: document)');
+      }
+      const ipAddress = (req.ip || '127.0.0.1') as string;
+      const data = await adminService.uploadRiderDocument(adminUserId, riderId, docType, req.file, ipAddress);
+      sendSuccess(res, data, `${docType} document uploaded successfully`, 201);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async deleteRiderDocument(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const adminUserId = req.user!.userId;
+      const riderId = req.params.riderId as string;
+      const docType = String(req.params.docType || '').toUpperCase() as
+        | 'LICENSE'
+        | 'RC'
+        | 'INSURANCE'
+        | 'AADHAAR'
+        | 'PHOTO';
+      const allowed = ['LICENSE', 'RC', 'INSURANCE', 'AADHAAR', 'PHOTO'];
+      if (!allowed.includes(docType)) {
+        throw new BadRequestError(`docType must be one of: ${allowed.join(', ')}`);
+      }
+      const ipAddress = (req.ip || '127.0.0.1') as string;
+      const data = await adminService.deleteRiderDocument(adminUserId, riderId, docType, ipAddress);
+      sendSuccess(res, data, `${docType} document removed successfully`);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async updateRiderDetails(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const adminUserId = req.user!.userId;
+      const riderId = req.params.riderId as string;
+      const payload = updateRiderDetailsSchema.parse(req.body);
+      const ipAddress = (req.ip || '127.0.0.1') as string;
+      const data = await adminService.updateRiderDetails(adminUserId, riderId, payload, ipAddress);
+      sendSuccess(res, data, 'Rider details updated successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // ─── Notification Broadcast & History ──────────────────────────────────────
+
+  public async sendNotification(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const adminUserId = req.user!.userId;
+      const payload = sendNotificationSchema.parse(req.body);
+      const ipAddress = (req.ip || '127.0.0.1') as string;
+      const data = await adminService.sendNotificationBroadcast(adminUserId, payload, ipAddress);
+      sendSuccess(res, data, `Notification dispatched to ${data.recipientCount} recipient(s)`, 201);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async getNotificationHistory(_req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await adminService.getNotificationHistory();
+      sendSuccess(res, data, 'Notification history retrieved successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // ─── Orders, Catalog, Finance, Support Monitors ────────────────────────────
+
+  public async getOrders(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await adminService.getOrders({
+        page: req.query.page ? Number(req.query.page) : undefined,
+        limit: req.query.limit ? Number(req.query.limit) : undefined,
+        status: typeof req.query.status === 'string' ? req.query.status : undefined,
+        paymentMethod: typeof req.query.paymentMethod === 'string' ? req.query.paymentMethod : undefined,
+        paymentStatus: typeof req.query.paymentStatus === 'string' ? req.query.paymentStatus : undefined,
+        search: typeof req.query.search === 'string' ? req.query.search : undefined,
+      });
+      sendSuccess(res, data, 'Orders retrieved successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async getOrderById(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await adminService.getOrderById(req.params.orderId as string);
+      sendSuccess(res, data, 'Order details retrieved successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async getStores(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const data = await adminService.getStores(search);
+      sendSuccess(res, data, 'Stores retrieved successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async getProducts(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await adminService.getProducts({
+        page: req.query.page ? Number(req.query.page) : undefined,
+        limit: req.query.limit ? Number(req.query.limit) : undefined,
+        search: typeof req.query.search === 'string' ? req.query.search : undefined,
+        storeId: typeof req.query.storeId === 'string' ? req.query.storeId : undefined,
+        categoryId: typeof req.query.categoryId === 'string' ? req.query.categoryId : undefined,
+        activeFilter: typeof req.query.activeFilter === 'string' ? req.query.activeFilter : undefined,
+      });
+      sendSuccess(res, data, 'Products retrieved successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async getCategories(_req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await adminService.getCategories();
+      sendSuccess(res, data, 'Categories retrieved successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async getFinanceSummary(_req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await adminService.getFinanceSummary();
+      sendSuccess(res, data, 'Finance summary retrieved successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async getSupportTickets(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+      const data = await adminService.getSupportTickets(status);
+      sendSuccess(res, data, 'Support tickets retrieved successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async updateSupportTicket(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const adminUserId = req.user!.userId;
+      const ticketId = req.params.ticketId as string;
+      const payload = updateSupportTicketSchema.parse(req.body);
+      const ipAddress = (req.ip || '127.0.0.1') as string;
+      const data = await adminService.updateSupportTicket(adminUserId, ticketId, payload, ipAddress);
+      sendSuccess(res, data, 'Support ticket updated successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async getReviews(_req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await adminService.getRecentReviews();
+      sendSuccess(res, data, 'Reviews retrieved successfully');
     } catch (error) {
       next(error);
     }

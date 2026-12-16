@@ -11,6 +11,7 @@ import { queryKeys } from '../../core/network/queryKeys';
 import { apiClient } from '../../core/network/api-client';
 import { soundNotificationService } from '../../core/notifications/sound-notification.service';
 import { SoundAlertToggle, ActiveRingingBanner } from '../ui/SoundAlertControls';
+import { NotificationBell } from '../ui/NotificationBell';
 
 export const RiderLayout: React.FC = () => {
   const navigate = useNavigate();
@@ -122,6 +123,7 @@ export const RiderLayout: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1.5">
+          <NotificationBell />
           <SoundAlertToggle role="RIDER" compact />
 
           <button

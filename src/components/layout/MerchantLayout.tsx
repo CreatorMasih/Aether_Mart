@@ -10,6 +10,7 @@ import { socketService } from '../../core/socket/socket-service';
 import { queryKeys } from '../../core/network/queryKeys';
 import { soundNotificationService } from '../../core/notifications/sound-notification.service';
 import { SoundAlertToggle, ActiveRingingBanner } from '../ui/SoundAlertControls';
+import { NotificationBell } from '../ui/NotificationBell';
 
 export const MerchantLayout: React.FC = () => {
   const navigate = useNavigate();
@@ -95,9 +96,12 @@ export const MerchantLayout: React.FC = () => {
       {/* Sidebar Navigation */}
       <aside className="w-full md:w-64 bg-bg-secondary border-b md:border-b-0 md:border-r border-border-primary p-6 md:min-h-screen flex-shrink-0 flex flex-col justify-between">
         <div>
-          <div className="flex items-center gap-2 mb-6">
-            <span className="font-heading font-extrabold text-lg text-brand-emerald">Aether Mart</span>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-brand-emerald/10 text-brand-emerald font-semibold uppercase tracking-wider">Store</span>
+          <div className="flex items-center justify-between gap-2 mb-6">
+            <div className="flex items-center gap-2">
+              <span className="font-heading font-extrabold text-lg text-brand-emerald">Aether Mart</span>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-brand-emerald/10 text-brand-emerald font-semibold uppercase tracking-wider">Store</span>
+            </div>
+            <NotificationBell />
           </div>
 
           {/* User Profile Info Card */}

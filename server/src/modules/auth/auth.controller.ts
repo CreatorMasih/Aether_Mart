@@ -98,6 +98,78 @@ export class AuthController {
   };
 
   /**
+   * Admin login with email and password (no OTP).
+   */
+  public adminPasswordLogin = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const { email, password } = req.body;
+      const deviceId = (req.headers['x-device-id'] as string) || undefined;
+      const userAgent = req.headers['user-agent'] || undefined;
+      const ipAddress = req.ip || undefined;
+
+      const { tokens, user } = await authService.adminPasswordLogin({
+        email,
+        password,
+        deviceId,
+        userAgent,
+        ipAddress,
+      });
+
+      res.cookie('refreshToken', tokens.refreshToken, refreshTokenCookieOptions);
+      sendSuccess(res, { token: tokens.accessToken, user }, 'Admin login successful', HttpStatus.OK);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  /**
+   * Step 1: Send OTP to Admin's email for password change.
+   */
+  public adminChangePasswordSendOtp = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) {
+        sendError(res, 'Authentication required', HttpStatus.UNAUTHORIZED, ErrorCodes.TOKEN_MISSING);
+        return;
+      }
+
+      const { currentPassword } = req.body;
+      const result = await authService.sendAdminPasswordChangeOtp(userId, currentPassword);
+      sendSuccess(res, result, `OTP sent to ${result.email}`, HttpStatus.OK);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  /**
+   * Step 2: Verify Email OTP and update Admin password.
+   */
+  public adminChangePasswordConfirm = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) {
+        sendError(res, 'Authentication required', HttpStatus.UNAUTHORIZED, ErrorCodes.TOKEN_MISSING);
+        return;
+      }
+
+      const { currentPassword, otp, newPassword } = req.body;
+      const ipAddress = req.ip || undefined;
+
+      const result = await authService.confirmAdminPasswordChange({
+        userId,
+        currentPassword,
+        otp,
+        newPassword,
+        ipAddress,
+      });
+
+      sendSuccess(res, result, 'Admin password updated successfully', HttpStatus.OK);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  /**
    * Rotates JWT access and refresh token sessions.
    */
   public refresh = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
