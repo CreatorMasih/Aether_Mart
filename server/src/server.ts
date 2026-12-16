@@ -13,7 +13,7 @@
 import 'dotenv/config';
 import http from 'http';
 import { createApp } from './config/app.config';
-import { connectDatabase, disconnectDatabase } from './config/database.config';
+import { connectDatabase, disconnectDatabase, prisma } from './config/database.config';
 import { initializeCache, disconnectCache } from './config/redis.config';
 import { initializeCloudinary } from './config/cloudinary.config';
 import { initializeFirebase } from './config/firebase.config';
@@ -49,6 +49,23 @@ async function bootstrap(): Promise<void> {
   // 2. Initialize infrastructure
   try {
     await connectDatabase();
+    // Idempotent schema sync for rider document URL columns (safe across restarts)
+    try {
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE "riders"
+          ADD COLUMN IF NOT EXISTS "licenseDocUrl" TEXT,
+          ADD COLUMN IF NOT EXISTS "rcDocUrl" TEXT,
+          ADD COLUMN IF NOT EXISTS "insuranceDocUrl" TEXT,
+          ADD COLUMN IF NOT EXISTS "aadhaarDocUrl" TEXT,
+          ADD COLUMN IF NOT EXISTS "photoUrl" TEXT,
+          ALTER COLUMN "isRcUploaded" SET DEFAULT false,
+          ALTER COLUMN "isInsuranceUploaded" SET DEFAULT false,
+          ALTER COLUMN "isLicenseUploaded" SET DEFAULT false;
+      `);
+      logger.info('✅ Verified rider document columns in PostgreSQL');
+    } catch (migErr) {
+      logger.warn('Rider document columns auto-sync skipped/warning', { error: migErr });
+    }
     await initializeCache();
     initializeCloudinary();
     initializeFirebase();
