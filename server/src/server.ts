@@ -20,6 +20,7 @@ import { initializeFirebase } from './config/firebase.config';
 import { initializeSocket } from './socket/socket.gateway';
 import { jobsService } from './modules/admin/jobs.service';
 import { getOtpMode } from './common/services/otp.service';
+import { hashValue } from './utils/hash.util';
 import { logger } from './utils/logger';
 
 // ─── Validate Critical Environment Variables ──────────────────────────────────
@@ -65,6 +66,26 @@ async function bootstrap(): Promise<void> {
       logger.info('✅ Verified rider document columns in PostgreSQL');
     } catch (migErr) {
       logger.warn('Rider document columns auto-sync skipped/warning', { error: migErr });
+    }
+
+    // One-time bootstrap: if any ADMIN account was created via OTP/Google without a passwordHash,
+    // set an initial password so password login works immediately (never overwrites existing passwords).
+    try {
+      const adminsWithoutPassword = await prisma.user.findMany({
+        where: { role: 'ADMIN', passwordHash: null },
+        select: { id: true, email: true },
+      });
+      if (adminsWithoutPassword.length > 0) {
+        const initialPass = process.env.ADMIN_INITIAL_PASSWORD || 'password123';
+        const initialHash = await hashValue(initialPass);
+        await prisma.user.updateMany({
+          where: { role: 'ADMIN', passwordHash: null },
+          data: { passwordHash: initialHash },
+        });
+        logger.info(`✅ Initialized password for ${adminsWithoutPassword.length} admin account(s) without passwordHash`);
+      }
+    } catch (adminInitErr) {
+      logger.warn('Admin initial password bootstrap skipped/warning', { error: adminInitErr });
     }
     await initializeCache();
     initializeCloudinary();
